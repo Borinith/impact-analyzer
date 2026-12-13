@@ -19,7 +19,9 @@
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",
     "test:debug": "vitest --inspect-brk --no-file-parallelism",
-    "test:e2e": "vitest run --config ./vitest.config.e2e.ts"
+    "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
+    "grammar-smoke": "node tools/grammar-smoke.mjs",
+    "postinstall": "npm run grammar-smoke"
   },
   "dependencies": {
     "@nestjs/bullmq": "^12.0.2",
@@ -33,6 +35,7 @@
     "drizzle-orm": "^0.45.4",
     "fast-xml-parser": "^5.12.1",
     "octokit": "^5.0.7",
+    "parse5": "^8.1.1",
     "postgres": "^4.2.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
@@ -72,11 +75,7 @@
   },
   "overrides": {
     "tree-sitter-typescript": {
-      "peerDependenciesMeta": {
-        "tree-sitter": {
-          "optional": true
-        }
-      }
+      "tree-sitter": "$tree-sitter"
     }
   }
 }
