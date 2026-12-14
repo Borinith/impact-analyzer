@@ -12,8 +12,11 @@ if (!truth) {
   process.exit(1);
 }
 
-const res = await fetch(`http://localhost:3000/retrieval/search?run=${RUN}&q=${Q}`);
-const chunks = await res.json();
+const res = await fetch(`http://localhost:3000/retrieval/context?run=${RUN}&q=${Q}`);
+const payload = await res.json();
+const chunks = payload.chunks;
+
+console.log(`chars=${payload.chars} dropped=${payload.dropped.length}`);
 
 const covers = (c, f, l) => c.path.endsWith(f) && c.startLine <= l && l <= c.endLine;
 const total = truth.reduce((s, [, ls]) => s + ls.length, 0);

@@ -14,4 +14,9 @@ export class RetrievalController {
   search(@Query('run', ParseIntPipe) run: number, @Query('q') q: string) {
     return this.corpus.search(run, q);
   }
+
+  @Get('context')
+  context(@Query('run', ParseIntPipe) run: number, @Query('q') q: string, @Query('budget') budget?: string) {
+    return this.corpus.buildContext(run, q, Number(budget ?? 24000));
+  }
 }

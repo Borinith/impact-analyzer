@@ -1,0 +1,112 @@
+import { dedent } from './ts-chunker.js';
+
+export type RetrievedChunk = {
+  path: string;
+  symbol: string;
+  startLine: number;
+  endLine: number;
+  body: string;
+  rank: number;
+};
+
+/**
+ * Splits a raw query string into sanitized full-text search terms.
+ *
+ * Splits on whitespace and commas, then strips every non-word character so
+ * that identifiers containing punctuation cannot break `to_tsquery` syntax.
+ *
+ * @param q - Raw query, e.g. `"comment"` or `"shortName, expirationDate"`.
+ * @returns Usable terms in input order; empty array if nothing survives sanitizing.
+ */
+export function parseTerms(q: string): string[] {
+  return q.split(/[\s,]+/).map((t) => t.replace(/[^\w]/g, '')).filter(Boolean);
+}
+
+/**
+ * Finds the absolute file line numbers where any search term occurs.
+ *
+ * Matching is case-insensitive substring: deliberately conservative, because
+ * over-reporting keeps a parent chunk alive, while under-reporting would drop
+ * evidence. Comment lines may be reported; that is acceptable for both uses.
+ *
+ * Used for two things: safe parent deduplication, and precise citations
+ * (line 231 rather than "method spanning 168-239").
+ *
+ * @param c - Retrieved chunk; `startLine` anchors body line 0 to the file.
+ * @param terms - Sanitized terms from {@link parseTerms}.
+ * @returns 1-based file line numbers in ascending order; empty if none match.
+ */
+export function hitLines(c: RetrievedChunk, terms: string[]): number[] {
+  const lower = terms.map((t) => t.toLowerCase());
+
+  return c.body.split('\n')
+    .map((l, i) => (lower.some((t) => l.toLowerCase().includes(t)) ? c.startLine + i : 0))
+    .filter(Boolean);
+}
+
+/**
+ * Drops class-level chunks whose evidence is already carried by their methods.
+ *
+ * A chunk is dropped only when it strictly contains another chunk from the same
+ * file AND contributes no hit line of its own. The second condition matters:
+ * class-level fields are not chunked separately, so a parent may be the only
+ * carrier of a reference.
+ *
+ * Order-independent — does not rely on rank, so a parent ranking above its own
+ * method is still dropped.
+ *
+ * @param chunks - Retrieved chunks, any order.
+ * @param terms - Sanitized terms used to compute hit lines.
+ * @returns Chunks that carry unique evidence, in input order.
+ */
+export function dropRedundantParents(chunks: RetrievedChunk[], terms: string[]): RetrievedChunk[] {
+  const hits = new Map(chunks.map((c) => [c, hitLines(c, terms)]));
+
+  return chunks.filter((c) => {
+    const children = chunks.filter((o) => o !== c && o.path === c.path
+      && o.startLine >= c.startLine && o.endLine <= c.endLine
+      && (o.startLine > c.startLine || o.endLine < c.endLine));
+
+    if (!children.length) {
+      return true;
+    }
+
+    const covered = new Set(children.flatMap((o) => hits.get(o)!));
+
+    return hits.get(c)!.some((l) => !covered.has(l));
+  });
+}
+
+/**
+ * Packs retrieved chunks into a character budget, applying {@link dedent}.
+ *
+ * Oversized chunks are skipped rather than stopping the pass, so a single large
+ * class cannot block smaller relevant chunks. Character count is a token proxy
+ * (~4 chars per token for code), not an exact tokenizer measurement.
+ *
+ * `dropped` must be surfaced to the caller: a truncated context forbids a `safe`
+ * verdict, because the breaking evidence may be exactly what did not fit.
+ *
+ * @param chunks - Chunks in rank order, already deduplicated.
+ * @param maxChars - Budget in characters.
+ * @returns Kept chunks with dedented bodies, total chars, and the dropped chunks.
+ */
+export function assembleContext(chunks: RetrievedChunk[], maxChars: number) {
+  const kept: RetrievedChunk[] = [];
+  const dropped: RetrievedChunk[] = [];
+  let chars = 0;
+
+  for (const c of chunks) {
+    const body = dedent(c.body);
+
+    if (chars + body.length > maxChars) {
+      dropped.push(c);
+      continue;
+    }
+
+    kept.push({ ...c, body });
+    chars += body.length;
+  }
+
+  return { chunks: kept, chars, dropped };
+}

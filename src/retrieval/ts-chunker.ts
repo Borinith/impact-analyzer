@@ -141,10 +141,10 @@ export function indexableHtml(source: string): string {
 }
 
 /**
-* Indexing the normalized text, the body and line numbers remain unchanged.
-* 
-* Do not remove comments before chunking - positions will shift and citations will break.
-*/
+ * Indexing the normalized text, the body and line numbers remain unchanged.
+ *
+ * Do not remove comments before chunking - positions will shift and citations will break.
+ */
 export function indexableText(source: string): string {
   return stripComments(source).replace(/\./g, ' ');
 }
@@ -171,4 +171,40 @@ export function stripComments(source: string): string {
   }
 
   return out;
+}
+
+/**
+ * Removes the common leading indentation from a chunk body.
+ *
+ * The first line is left untouched on purpose: tree-sitter's `node.text` starts
+ * at the node position, not at the line start, so it already has no indent.
+ * Including it would make the minimum zero and turn this into a no-op.
+ *
+ * Line count is preserved — only leading whitespace is removed — so `startLine`
+ * and `endLine` remain valid for citations. Applied at prompt assembly time,
+ * never at ingest: stored bodies must stay faithful to the source.
+ *
+ * @param body - Chunk body as stored in `client_chunks.body`.
+ * @returns Dedented body, or the input unchanged when there is nothing to strip.
+ */
+export function dedent(body: string): string {
+  const lines = body.split('\n');
+
+  if (lines.length < 2) {
+    return body;
+  }
+
+  const rest = lines.slice(1).filter((l) => l.trim() !== '');
+
+  if (!rest.length) {
+    return body;
+  }
+
+  const min = Math.min(...rest.map((l) => l.match(/^[ \t]*/)![0].length));
+
+  if (!min) {
+    return body;
+  }
+
+  return [lines[0], ...lines.slice(1).map((l) => l.slice(min))].join('\n');
 }

@@ -8,6 +8,7 @@ import * as schema from '../database/schema.js';
 import { clientChunks, indexRuns } from '../database/schema.js';
 import { GITHUB } from '../github/github.module.js';
 import { GitHubRepoSource } from '../indexing/github-repo-source.js';
+import { assembleContext, dropRedundantParents, parseTerms, RetrievedChunk } from './context-builder.js';
 import { chunkHtml, chunkTs, indexable } from './ts-chunker.js';
 
 @Injectable()
@@ -76,7 +77,7 @@ export class ClientCorpusService {
   }
 
   async search(runId: number, q: string, limit = 20) {
-    const terms = q.split(/[\s,]+/).map((t) => t.replace(/[^\w]/g, '')).filter(Boolean);
+    const terms = parseTerms(q);
 
     if (!terms.length) {
       return [];
@@ -96,5 +97,31 @@ export class ClientCorpusService {
       order by rank desc
       limit ${limit}
     `);
+  }
+
+  /**
+   * Builds the LLM context for a query: search, deduplicate, then pack to budget.
+   *
+   * Search limit is 100 rather than 20 on purpose: while every match fits the
+   * budget, a rank cutoff removes evidence without saving anything. The real
+   * constraint is context size, so truncation happens by budget, not by position.
+   *
+   * @param runId - Index run identifying the snapshot; corpus and graph share it.
+   * @param q - Raw query, sanitized internally via {@link parseTerms}.
+   * @param maxChars - Context budget in characters; defaults to 24000.
+   * @returns Terms, packed chunks, total chars and identifiers of dropped chunks.
+   */
+  async buildContext(runId: number, q: string, maxChars = 24000) {
+    const terms = parseTerms(q);
+    const rows = (await this.search(runId, q, 100)) as RetrievedChunk[];
+    const deduped = dropRedundantParents(rows, terms);
+    const { chunks, chars, dropped } = assembleContext(deduped, maxChars);
+
+    return {
+      terms,
+      chunks,
+      chars,
+      dropped: dropped.map((c) => ({ path: c.path, symbol: c.symbol, startLine: c.startLine }))
+    };
   }
 }
