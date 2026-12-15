@@ -6,6 +6,7 @@ import { DatabaseModule } from './database/database.module.js';
 import { GithubModule } from './github/github.module.js';
 import { GraphModule } from './graph/graph.module.js';
 import { IndexingModule } from './indexing/indexing.module.js';
+import { LlmModule } from './llm/llm.module.js';
 import { RetrievalModule } from './retrieval/retrieval.module.js';
 import { WebhookModule } from './webhook/webhook.module.js';
 
@@ -16,6 +17,7 @@ import { WebhookModule } from './webhook/webhook.module.js';
     GithubModule,
     GraphModule,
     IndexingModule,
+    LlmModule,
     RetrievalModule,
     WebhookModule
   ],

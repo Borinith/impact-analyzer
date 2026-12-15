@@ -10,6 +10,50 @@ export type RetrievedChunk = {
 };
 
 /**
+ * Renders a chunk into the exact textual form sent to the model.
+ *
+ * Shared by prompt assembly and budget accounting so the two cannot drift.
+ * Budgeting bodies alone under-counts the per-chunk header, measured at roughly
+ * 27 tokens per chunk on a real payload.
+ *
+ * @param c - Chunk to serialize; body should already be dedented if budgeting.
+ * @returns Header line plus body, exactly as it appears in the user message.
+ */
+export function renderChunk(c: RetrievedChunk): string {
+  return `--- ${c.path} (lines ${c.startLine}-${c.endLine}, ${c.symbol})\n${c.body}`;
+}
+
+/**
+ * Converts a model context window into a character budget for retrieved code.
+ *
+ * The window must also hold the system prompt, the contract facts and the model's
+ * own answer, so those are subtracted before converting. `charsPerToken` is a
+ * deliberately conservative planning estimate, not a measurement: it varies by
+ * tokenizer and by content mix, and the provider's own token counts are checked
+ * after the call to catch a wrong guess.
+ *
+ * @param opts.contextTokens - Total window configured for the model.
+ * @param opts.outputReserve - Tokens reserved for the verdict JSON.
+ * @param opts.promptOverheadTokens - Tokens for system prompt, stack hints and facts.
+ * @param opts.charsPerToken - Conservative characters-per-token estimate.
+ * @returns Characters available for rendered chunks; never negative.
+ * @throws Error if the reserves leave no room, which is a configuration error.
+ */
+export function budgetChars(opts: {
+  contextTokens: number;
+  outputReserve: number;
+  promptOverheadTokens: number;
+  charsPerToken: number;
+}): number {
+  const usable = opts.contextTokens - opts.outputReserve - opts.promptOverheadTokens;
+  if (usable <= 0) {
+    throw new Error('LLM reserves leave no room for code context');
+  }
+
+  return Math.floor(usable * opts.charsPerToken);
+}
+
+/**
  * Splits a raw query string into sanitized full-text search terms.
  *
  * Splits on whitespace and commas, then strips every non-word character so
@@ -80,16 +124,17 @@ export function dropRedundantParents(chunks: RetrievedChunk[], terms: string[]):
 /**
  * Packs retrieved chunks into a character budget, applying {@link dedent}.
  *
- * Oversized chunks are skipped rather than stopping the pass, so a single large
- * class cannot block smaller relevant chunks. Character count is a token proxy
- * (~4 chars per token for code), not an exact tokenizer measurement.
+ * Cost is measured on the **rendered** chunk, header included, plus the separator
+ * that joins it to the previous one. Budgeting bodies alone under-counted a real
+ * payload by roughly 1200 characters, which is enough to overflow a small window.
  *
- * `dropped` must be surfaced to the caller: a truncated context forbids a `safe`
- * verdict, because the breaking evidence may be exactly what did not fit.
+ * Oversized chunks are skipped rather than stopping the pass, so one large class
+ * cannot block smaller relevant chunks. `dropped` must reach the caller: a
+ * truncated context forbids a `safe` verdict.
  *
  * @param chunks - Chunks in rank order, already deduplicated.
- * @param maxChars - Budget in characters.
- * @returns Kept chunks with dedented bodies, total chars, and the dropped chunks.
+ * @param maxChars - Budget in characters, typically from {@link budgetChars}.
+ * @returns Kept chunks with dedented bodies, rendered character total, and dropped chunks.
  */
 export function assembleContext(chunks: RetrievedChunk[], maxChars: number) {
   const kept: RetrievedChunk[] = [];
@@ -97,15 +142,16 @@ export function assembleContext(chunks: RetrievedChunk[], maxChars: number) {
   let chars = 0;
 
   for (const c of chunks) {
-    const body = dedent(c.body);
+    const candidate = { ...c, body: dedent(c.body) };
+    const cost = renderChunk(candidate).length + (kept.length ? 2 : 0);
 
-    if (chars + body.length > maxChars) {
+    if (chars + cost > maxChars) {
       dropped.push(c);
       continue;
     }
 
-    kept.push({ ...c, body });
-    chars += body.length;
+    kept.push(candidate);
+    chars += cost;
   }
 
   return { chunks: kept, chars, dropped };

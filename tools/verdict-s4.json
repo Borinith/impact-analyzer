@@ -1,0 +1,5 @@
+{
+  "runId": 61,
+  "query": "comment",
+  "facts": "Schema Medicine: property 'comment' was removed. It was a nullable string."
+}

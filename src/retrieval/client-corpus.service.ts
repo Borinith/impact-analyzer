@@ -5,10 +5,10 @@ import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { Octokit } from 'octokit';
 import { DB } from '../database/database.module.js';
 import * as schema from '../database/schema.js';
-import { clientChunks, indexRuns } from '../database/schema.js';
+import { clientChunks, indexRuns, nodes } from '../database/schema.js';
 import { GITHUB } from '../github/github.module.js';
 import { GitHubRepoSource } from '../indexing/github-repo-source.js';
-import { assembleContext, dropRedundantParents, parseTerms, RetrievedChunk } from './context-builder.js';
+import { assembleContext, budgetChars, dropRedundantParents, parseTerms, RetrievedChunk } from './context-builder.js';
 import { chunkHtml, chunkTs, indexable } from './ts-chunker.js';
 
 @Injectable()
@@ -21,15 +21,60 @@ export class ClientCorpusService {
     private readonly config: ConfigService
   ) { }
 
-  async ingest(runId: number) {
+  /**
+   * Resolves an index run into a repository source pinned to its commit.
+   *
+   * Shared by ingestion and file listing so both observe the same snapshot; a
+   * verdict must never see files from a different commit than the indexed graph.
+   *
+   * @param runId - Index run whose repo and commit identify the snapshot.
+   * @returns Source bound to that exact commit.
+   * @throws NotFoundException if the run does not exist.
+   */
+  private async sourceFor(runId: number): Promise<GitHubRepoSource> {
     const [run] = await this.db.select().from(indexRuns).where(eq(indexRuns.id, runId)).limit(1);
 
     if (!run) {
-      throw new NotFoundException(`Run ${runId} not found`);
+      throw new NotFoundException(`run ${runId} not found`);
     }
 
     const [owner, repo] = run.repo.split('/');
-    const source = new GitHubRepoSource(this.gh, owner, repo, run.commitSha);
+
+    return new GitHubRepoSource(this.gh, owner, repo, run.commitSha);
+  }
+
+  /**
+   * Lists every repository-relative path in the indexed snapshot.
+   *
+   * Needed for stack detection: the decisive signal (`angular.json`) lives outside
+   * the client root and is not part of the corpus, so it cannot be inferred from
+   * stored chunks.
+   *
+   * @param runId - Index run identifying the snapshot.
+   * @returns All blob paths, unfiltered, with original casing preserved.
+   * @throws NotFoundException if the run does not exist.
+   */
+  async listFiles(runId: number): Promise<string[]> {
+    return (await this.sourceFor(runId)).listFiles();
+  }
+
+  /**
+   * Collects the file paths the deterministic graph already knows about.
+   *
+   * The validator uses this to tell client-grounded evidence from graph-only
+   * evidence: a claim citing a file outside this set is something static analysis
+   * could not have produced, which is the whole point of the retrieval block.
+   *
+   * @param runId - Index run identifying the graph snapshot.
+   * @returns Distinct non-null node file paths; empty set if the graph has none.
+   */
+  async graphFiles(runId: number): Promise<Set<string>> {
+    const rows = await this.db.selectDistinct({ file: nodes.file }).from(nodes).where(eq(nodes.runId, runId));
+    return new Set(rows.map((r) => r.file).filter((f): f is string => f !== null));
+  }
+
+  async ingest(runId: number) {
+    const source = await this.sourceFor(runId);
     const root = this.config.getOrThrow<string>('CLIENT_ROOT');
 
     const files = (await source.listFiles()).filter((f) => f.startsWith(root) && (f.endsWith('.ts') || f.endsWith('.html')));
@@ -102,22 +147,29 @@ export class ClientCorpusService {
   /**
    * Builds the LLM context for a query: search, deduplicate, then pack to budget.
    *
-   * Search limit is 100 rather than 20 on purpose: while every match fits the
-   * budget, a rank cutoff removes evidence without saving anything. The real
-   * constraint is context size, so truncation happens by budget, not by position.
+   * The budget is derived from the configured model window rather than hardcoded,
+   * so switching to a smaller window shrinks the context instead of silently
+   * overflowing it. An explicit `maxChars` overrides the derivation for experiments.
    *
    * @param runId - Index run identifying the snapshot; corpus and graph share it.
    * @param q - Raw query, sanitized internally via {@link parseTerms}.
-   * @param maxChars - Context budget in characters; defaults to 24000.
-   * @returns Terms, packed chunks, total chars and identifiers of dropped chunks.
+   * @param maxChars - Optional override of the derived character budget.
+   * @returns Terms, rendered character total, budget, packed chunks and dropped identifiers.
    */
-  async buildContext(runId: number, q: string, maxChars = 24000) {
+  async buildContext(runId: number, q: string, maxChars?: number) {
+    const budget = maxChars ?? budgetChars({
+      contextTokens: Number(this.config.getOrThrow('LLM_CONTEXT_TOKENS')),
+      outputReserve: Number(this.config.getOrThrow('LLM_OUTPUT_RESERVE')),
+      promptOverheadTokens: Number(this.config.getOrThrow('LLM_PROMPT_OVERHEAD_TOKENS')),
+      charsPerToken: Number(this.config.getOrThrow('LLM_CHARS_PER_TOKEN'))
+    });
+
     const terms = parseTerms(q);
-    const rows = (await this.search(runId, q, 100)) as RetrievedChunk[];
-    const deduped = dropRedundantParents(rows, terms);
-    const { chunks, chars, dropped } = assembleContext(deduped, maxChars);
+    const rows = (await this.search(runId, q, 100)) as unknown as RetrievedChunk[];
+    const { chunks, chars, dropped } = assembleContext(dropRedundantParents(rows, terms), budget);
 
     return {
+      budget,
       terms,
       chunks,
       chars,
