@@ -1,15 +1,15 @@
 {
-    "id": "prop-removed",
-    "scope": "in",
-    "base": "e0fbd64",
-    "head": "fb6993e",
-    "expected": [
-        "endpoint:GET /api/Medicine/GetById/{id}",
-        "endpoint:POST /api/Medicine/Create",
-        "endpoint:PUT /api/Medicine/Update",
-        "endpoint:POST /api/Medicine/GetAll",
-        "schema:PagedResultOfMedicine",
-        "project:BreakingNewGround.Server"
-    ],
-    "notes": "property removed; consumers at depth 1-2, project at depth 2 via endpoints"
+  "id": "prop-removed",
+  "scope": "in",
+  "base": "e0fbd64",
+  "head": "fb6993e",
+  "expected": [
+    "endpoint:GET /api/Medicine/GetById/{id}",
+    "endpoint:POST /api/Medicine/Create",
+    "endpoint:PUT /api/Medicine/Update",
+    "endpoint:POST /api/Medicine/GetAll",
+    "schema:PagedResultOfMedicine",
+    "project:BreakingNewGround.Server"
+  ],
+  "notes": "property removed; consumers at depth 1-2, project at depth 2 via endpoints"
 }

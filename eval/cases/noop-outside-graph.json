@@ -1,8 +1,8 @@
 {
-    "id": "noop-outside-graph",
-    "scope": "in",
-    "base": "51260f9",
-    "head": "4f3af50",
-    "expected": [],
-    "notes": "README changed; file is outside the graph, no contract impact"
+  "id": "noop-outside-graph",
+  "scope": "in",
+  "base": "51260f9",
+  "head": "4f3af50",
+  "expected": [],
+  "notes": "README changed; file is outside the graph, no contract impact"
 }

@@ -1,7 +1,7 @@
 {
-    "id": "noop-description",
-    "base": "7fc6a82",
-    "head": "4059356",
-    "expected": [],
-    "notes": "description is not part of the contract shape; must produce no impact"
+  "id": "noop-description",
+  "base": "7fc6a82",
+  "head": "4059356",
+  "expected": [],
+  "notes": "description is not part of the contract shape; must produce no impact"
 }

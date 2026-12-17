@@ -1,8 +1,8 @@
 {
-    "id": "schema-added-unused",
-    "scope": "in",
-    "base": "fb6993e",
-    "head": "51260f9",
-    "expected": [],
-    "notes": "new schema with no consumers; must produce no downstream impact"
+  "id": "schema-added-unused",
+  "scope": "in",
+  "base": "fb6993e",
+  "head": "51260f9",
+  "expected": [],
+  "notes": "new schema with no consumers; must produce no downstream impact"
 }

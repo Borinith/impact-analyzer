@@ -1,20 +1,20 @@
 {
-    "id": "prop-added-optional",
-    "base": "7fc6a82",
-    "head": "75e3362",
-    "expected": [
-        "endpoint:GET /api/MedicineType/GetById/{id}",
-        "endpoint:POST /api/MedicineType/Create",
-        "endpoint:PUT /api/MedicineType/Update",
-        "endpoint:POST /api/MedicineType/GetAll",
-        "endpoint:GET /api/Medicine/GetById/{id}",
-        "endpoint:POST /api/Medicine/Create",
-        "endpoint:PUT /api/Medicine/Update",
-        "endpoint:POST /api/Medicine/GetAll",
-        "schema:Medicine",
-        "schema:PagedResultOfMedicineType",
-        "schema:PagedResultOfMedicine",
-        "project:BreakingNewGround.Server"
-    ],
-    "notes": "optional prop added; transitive chain via Medicine"
+  "id": "prop-added-optional",
+  "base": "7fc6a82",
+  "head": "75e3362",
+  "expected": [
+    "endpoint:GET /api/MedicineType/GetById/{id}",
+    "endpoint:POST /api/MedicineType/Create",
+    "endpoint:PUT /api/MedicineType/Update",
+    "endpoint:POST /api/MedicineType/GetAll",
+    "endpoint:GET /api/Medicine/GetById/{id}",
+    "endpoint:POST /api/Medicine/Create",
+    "endpoint:PUT /api/Medicine/Update",
+    "endpoint:POST /api/Medicine/GetAll",
+    "schema:Medicine",
+    "schema:PagedResultOfMedicineType",
+    "schema:PagedResultOfMedicine",
+    "project:BreakingNewGround.Server"
+  ],
+  "notes": "optional prop added; transitive chain via Medicine"
 }

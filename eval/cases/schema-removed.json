@@ -1,10 +1,10 @@
 {
-    "id": "schema-removed-single-consumer",
-    "base": "c347560",
-    "head": "7fc6a82",
-    "expected": [
-        "endpoint:GET /api/Image/GetNeighbourImageIds/{id}",
-        "project:BreakingNewGround.Server"
-    ],
-    "notes": "schema deleted, one consumer; signal comes from base-run traversal"
+  "id": "schema-removed-single-consumer",
+  "base": "c347560",
+  "head": "7fc6a82",
+  "expected": [
+    "endpoint:GET /api/Image/GetNeighbourImageIds/{id}",
+    "project:BreakingNewGround.Server"
+  ],
+  "notes": "schema deleted, one consumer; signal comes from base-run traversal"
 }

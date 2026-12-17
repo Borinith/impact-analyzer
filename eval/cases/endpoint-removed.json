@@ -1,10 +1,10 @@
 {
-    "id": "endpoint-removed",
-    "scope": "in",
-    "base": "4059356",
-    "head": "32e1804",
-    "expected": [
-        "project:BreakingNewGround.Server"
-    ],
-    "notes": "endpoint deleted; only the project exposed it"
+  "id": "endpoint-removed",
+  "scope": "in",
+  "base": "4059356",
+  "head": "32e1804",
+  "expected": [
+    "project:BreakingNewGround.Server"
+  ],
+  "notes": "endpoint deleted; only the project exposed it"
 }

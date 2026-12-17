@@ -1,21 +1,21 @@
 {
-    "id": "prop-type-changed",
-    "scope": "in",
-    "base": "ef339c3",
-    "head": "e0fbd64",
-    "expected": [
-        "endpoint:GET /api/MedicineType/GetById/{id}",
-        "endpoint:POST /api/MedicineType/Create",
-        "endpoint:PUT /api/MedicineType/Update",
-        "endpoint:POST /api/MedicineType/GetAll",
-        "endpoint:GET /api/Medicine/GetById/{id}",
-        "endpoint:POST /api/Medicine/Create",
-        "endpoint:PUT /api/Medicine/Update",
-        "endpoint:POST /api/Medicine/GetAll",
-        "schema:Medicine",
-        "schema:PagedResultOfMedicineType",
-        "schema:PagedResultOfMedicine",
-        "project:BreakingNewGround.Server"
-    ],
-    "notes": "id type narrowed to string; breaking for clients sending integers"
+  "id": "prop-type-changed",
+  "scope": "in",
+  "base": "ef339c3",
+  "head": "e0fbd64",
+  "expected": [
+    "endpoint:GET /api/MedicineType/GetById/{id}",
+    "endpoint:POST /api/MedicineType/Create",
+    "endpoint:PUT /api/MedicineType/Update",
+    "endpoint:POST /api/MedicineType/GetAll",
+    "endpoint:GET /api/Medicine/GetById/{id}",
+    "endpoint:POST /api/Medicine/Create",
+    "endpoint:PUT /api/Medicine/Update",
+    "endpoint:POST /api/Medicine/GetAll",
+    "schema:Medicine",
+    "schema:PagedResultOfMedicineType",
+    "schema:PagedResultOfMedicine",
+    "project:BreakingNewGround.Server"
+  ],
+  "notes": "id type narrowed to string; breaking for clients sending integers"
 }
