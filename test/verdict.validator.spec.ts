@@ -1,10 +1,10 @@
-import { RetrievedChunk } from '../src/retrieval/context-builder.js';
-import { Claim, Verdict, VerdictStatus } from '../src/retrieval/verdict.schema.js';
-import { validateVerdict } from '../src/retrieval/verdict.validator.js';
+import { hitLines, RetrievedChunk } from '../src/retrieval/context-builder.js';
+import { Citation, Claim, Verdict, VerdictStatus } from '../src/retrieval/verdict.schema.js';
+import { uncoveredTerms, validateVerdict } from '../src/retrieval/verdict.validator.js';
 
 describe('validateVerdict', () => {
   const chunk: RetrievedChunk = { path: 'a.ts', symbol: 'm', startLine: 10, endLine: 20, body: '', rank: 1 };
-  const baseCtx = { chunks: [chunk], dropped: [] as { path: string }[], graphFiles: new Set(['Server.cs']) };
+  const baseCtx = { chunks: [chunk], dropped: [] as { path: string }[], graphFiles: new Set(['Server.cs']), terms: ['comment'] };
   const claim = (line: number, path = 'a.ts'): Claim => ({ text: 't', citations: [{ path, line }] });
   const verdict = (status: VerdictStatus, claims: Claim[]): Verdict => ({ status, claims });
 
@@ -43,7 +43,7 @@ describe('validateVerdict', () => {
 
   it('Forces uncertain for safe without client evidence', () => {
     const serverChunk: RetrievedChunk = { path: 'Server.cs', symbol: 'S', startLine: 1, endLine: 50, body: '', rank: 1 };
-    const ctx = { chunks: [serverChunk], dropped: [] as { path: string }[], graphFiles: new Set(['Server.cs']) };
+    const ctx = { chunks: [serverChunk], dropped: [] as { path: string }[], graphFiles: new Set(['Server.cs']), terms: ['comment'] };
     const r = validateVerdict(verdict(VerdictStatus.Safe, [claim(20, 'Server.cs')]), ctx);
     expect(r.verdict.status).toBe(VerdictStatus.Uncertain);
     expect(r.clientGroundedClaims).toBe(0);
@@ -63,5 +63,112 @@ describe('validateVerdict', () => {
     expect(r.verdict.claims[0].citations).toEqual([{ path: 'a.ts', line: 15 }]);
     expect(r.hallucinatedCitations).toEqual([{ path: 'a.ts', line: 99 }]);
     expect(r.rejected).toHaveLength(0);
+  });
+});
+
+describe('uncoveredTerms', () => {
+  const filters: RetrievedChunk = {
+    path: 'filters.ts', symbol: 'buildFilters', startLine: 10, endLine: 13, rank: 1,
+    body: [
+      'private buildFilters(values: any) {',        // 10
+      '  if (this.hasValue(values.comment)) {',     // 11
+      "    out.push({ columnName: 'Comment' });",   // 12
+      '}',                                          // 13
+    ].join('\n'),
+  };
+
+  const model: RetrievedChunk = {
+    path: 'model.ts', symbol: 'Medicine', startLine: 1, endLine: 3, rank: 1,
+    body: ['interface Medicine {', '  count: number;', '}'].join('\n'),
+  };
+
+  const chunks = [filters, model];
+  const claim = (text: string, citations: Citation[]): Claim => ({ text, citations });
+
+  it('covers a term present on a cited line, case-insensitively', () => {
+    const claims = [claim('filter clause', [{ path: 'filters.ts', line: 12 }])];
+    expect(uncoveredTerms(claims, chunks, ['comment'])).toEqual([]);
+  });
+
+  it('covers a term mentioned only in claim text (absence claim)', () => {
+    const claims = [claim('shortName is not adopted', [{ path: 'model.ts', line: 1 }])];
+    expect(uncoveredTerms(claims, chunks, ['shortName'])).toEqual([]);
+  });
+
+  it('does not credit a term sitting on an uncited line of the same chunk', () => {
+    const claims = [claim('signature', [{ path: 'filters.ts', line: 10 }])];
+    expect(uncoveredTerms(claims, chunks, ['comment'])).toEqual(['comment']);
+  });
+
+  it('does not credit a citation outside every chunk', () => {
+    const claims = [claim('x', [{ path: 'filters.ts', line: 99 }])];
+    expect(uncoveredTerms(claims, chunks, ['comment'])).toEqual(['comment']);
+  });
+
+  it('reports only the terms nobody adjudicates', () => {
+    const claims = [claim('filter clause', [{ path: 'filters.ts', line: 12 }])];
+    expect(uncoveredTerms(claims, chunks, ['comment', 'shortName'])).toEqual(['shortName']);
+  });
+
+  it('reports every term when there are no claims', () => {
+    expect(uncoveredTerms([], chunks, ['comment', 'count'])).toEqual(['comment', 'count']);
+  });
+});
+
+describe('validateVerdict coverage asymmetry', () => {
+  const filters: RetrievedChunk = {
+    path: 'filters.ts', symbol: 'buildFilters', startLine: 10, endLine: 13, rank: 1,
+    body: ['private buildFilters(values: any) {', '  if (this.hasValue(values.comment)) {',
+      "    out.push({ columnName: 'Comment' });", '}'].join('\n'),
+  };
+
+  const ctx = {
+    chunks: [filters], dropped: [] as { path: string }[],
+    graphFiles: new Set(['Server.cs']), terms: ['comment', 'shortName'],
+  };
+
+  const claims = [{ text: 'Comment clause rejected', citations: [{ path: 'filters.ts', line: 12 }] }];
+
+  it('keeps breaking and records the uncovered term', () => {
+    const r = validateVerdict({ status: VerdictStatus.Breaking, claims }, ctx);
+    expect(r.verdict.status).toBe(VerdictStatus.Breaking);
+    expect(r.uncoveredTerms).toEqual(['shortName']);
+    expect(r.verdict.missingEvidence).toContain('Not adjudicated: shortName');
+    expect(r.forcedUncertain).toBeNull();
+  });
+
+  it('always returns missingEvidence as an array', () => {
+    const r = validateVerdict({ status: VerdictStatus.Breaking, claims }, { ...ctx, terms: ['comment'] });
+    expect(Array.isArray(r.verdict.missingEvidence)).toBe(true);
+    expect(r.verdict.missingEvidence).toEqual([]);
+  });
+
+  it('forces uncertain for safe with an uncovered term', () => {
+    const r = validateVerdict({ status: VerdictStatus.Safe, claims }, ctx);
+    expect(r.verdict.status).toBe(VerdictStatus.Uncertain);
+    expect(r.forcedUncertain).toMatch(/unadjudicated/);
+  });
+
+  it('keeps safe when every term is adjudicated', () => {
+    const full = [...claims, { text: 'shortName not adopted', citations: [{ path: 'filters.ts', line: 10 }] }];
+    const r = validateVerdict({ status: VerdictStatus.Safe, claims: full }, ctx);
+    expect(r.verdict.status).toBe(VerdictStatus.Safe);
+    expect(r.uncoveredTerms).toEqual([]);
+  });
+});
+
+describe('hitLines', () => {
+  const chunk = (startLine: number, body: string): RetrievedChunk => ({
+    path: 'x.ts', symbol: 'm', startLine,
+    endLine: startLine + body.split('\n').length - 1, body, rank: 1,
+  });
+
+  it('returns absolute file line numbers', () => {
+    const c = chunk(229, ['if (this.hasValue(values.comment)) {', "  columnName: 'Comment',", '}'].join('\n'));
+    expect(hitLines(c, ['comment'])).toEqual([229, 230]);
+  });
+
+  it('does not treat a plural form as a hit for the singular term', () => {
+    expect(hitLines(chunk(1, "joinTableName = 'MedicineTypes';"), ['MedicineType'])).toEqual([]);
   });
 });

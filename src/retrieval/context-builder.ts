@@ -12,15 +12,20 @@ export type RetrievedChunk = {
 /**
  * Renders a chunk into the exact textual form sent to the model.
  *
- * Shared by prompt assembly and budget accounting so the two cannot drift.
- * Budgeting bodies alone under-counts the per-chunk header, measured at roughly
- * 27 tokens per chunk on a real payload.
+ * Every line carries its absolute file line number. Without them the model
+ * counts lines from the chunk header, which spends reasoning budget on
+ * arithmetic and produces off-by-one citations; observed tails showed exactly
+ * that behavior.
+ *
+ * Numbering happens only at render time. Stored bodies and {@link hitLines}
+ * remain unnumbered, so citation validation is unaffected.
  *
  * @param c - Chunk to serialize; body should already be dedented if budgeting.
- * @returns Header line plus body, exactly as it appears in the user message.
+ * @returns Header line plus numbered body, exactly as it appears in the prompt.
  */
 export function renderChunk(c: RetrievedChunk): string {
-  return `--- ${c.path} (lines ${c.startLine}-${c.endLine}, ${c.symbol})\n${c.body}`;
+  const numbered = c.body.split('\n').map((l, i) => `${c.startLine + i}: ${l}`).join('\n');
+  return `--- ${c.path} (lines ${c.startLine}-${c.endLine}, ${c.symbol})\n${numbered}`;
 }
 
 /**
@@ -54,6 +59,22 @@ export function budgetChars(opts: {
 }
 
 /**
+ * Tests whether a source line references a term as a whole token.
+ *
+ * Mirrors the full-text index: `to_tsquery` compares whole lexemes, so
+ * `MedicineTypes` does not match `MedicineType`. Substring matching diverged from
+ * retrieval and kept a parent chunk alive on a plural form no child had been
+ * retrieved for, which then overflowed the budget and forced a false `uncertain`.
+ *
+ * @param line - Source line text.
+ * @param term - Sanitized term from parseTerms; word characters only, no escaping needed.
+ * @returns True when the line contains the term as a whole token, case-insensitively.
+ */
+export function matchesTerm(line: string, term: string): boolean {
+  return new RegExp(`\\b${term}\\b`, 'i').test(line);
+}
+
+/**
  * Splits a raw query string into sanitized full-text search terms.
  *
  * Splits on whitespace and commas, then strips every non-word character so
@@ -81,10 +102,8 @@ export function parseTerms(q: string): string[] {
  * @returns 1-based file line numbers in ascending order; empty if none match.
  */
 export function hitLines(c: RetrievedChunk, terms: string[]): number[] {
-  const lower = terms.map((t) => t.toLowerCase());
-
   return c.body.split('\n')
-    .map((l, i) => (lower.some((t) => l.toLowerCase().includes(t)) ? c.startLine + i : 0))
+    .map((l, i) => (terms.some((t) => matchesTerm(l, t)) ? c.startLine + i : 0))
     .filter(Boolean);
 }
 
@@ -96,7 +115,7 @@ export function hitLines(c: RetrievedChunk, terms: string[]): number[] {
  * class-level fields are not chunked separately, so a parent may be the only
  * carrier of a reference.
  *
- * Order-independent — does not rely on rank, so a parent ranking above its own
+ * Order-independent - does not rely on rank, so a parent ranking above its own
  * method is still dropped.
  *
  * @param chunks - Retrieved chunks, any order.

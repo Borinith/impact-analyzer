@@ -93,7 +93,7 @@ export class VerdictService {
     }
 
     const graphFiles = await this.corpus.graphFiles(runId);
-    const report = validateVerdict(parsed!, { chunks: ctx.chunks, dropped: ctx.dropped, graphFiles });
+    const report = validateVerdict(parsed!, { chunks: ctx.chunks, dropped: ctx.dropped, graphFiles, terms: ctx.terms });
 
     return { ...report, ...diagnostics };
   }

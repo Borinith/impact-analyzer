@@ -180,7 +180,7 @@ export function stripComments(source: string): string {
  * at the node position, not at the line start, so it already has no indent.
  * Including it would make the minimum zero and turn this into a no-op.
  *
- * Line count is preserved — only leading whitespace is removed — so `startLine`
+ * Line count is preserved - only leading whitespace is removed - so `startLine`
  * and `endLine` remain valid for citations. Applied at prompt assembly time,
  * never at ingest: stored bodies must stay faithful to the source.
  *

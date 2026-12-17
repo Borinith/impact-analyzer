@@ -24,6 +24,9 @@ export type ValidationReport = {
   verdict: Verdict;
   rejected: { claim: Claim; reason: string; }[];
   hallucinatedCitations: Citation[];
+  offTargetCitations: Citation[];
+  citationPrecision: number | null;
   clientGroundedClaims: number;
   forcedUncertain: string | null;
+  uncoveredTerms: string[];
 };
