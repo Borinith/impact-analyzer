@@ -35,7 +35,7 @@ export class ClientCorpusService {
     const [run] = await this.db.select().from(indexRuns).where(eq(indexRuns.id, runId)).limit(1);
 
     if (!run) {
-      throw new NotFoundException(`run ${runId} not found`);
+      throw new NotFoundException(`Run ${runId} not found`);
     }
 
     const [owner, repo] = run.repo.split('/');

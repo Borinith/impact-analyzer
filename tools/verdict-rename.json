@@ -1,0 +1,6 @@
+{
+  "runId": 61,
+  "affected": ["comment", "commentText"],
+  "anchors": ["Medicine"],
+  "facts": "Schema Medicine: property 'comment' removed (was nullable string). Optional property 'commentText' (nullable string) added. No types changed. The producer rejects filter and order clauses whose columnName does not match a defined property. The producer rejects create and update requests that omit a required property."
+}

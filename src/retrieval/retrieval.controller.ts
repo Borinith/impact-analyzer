@@ -27,13 +27,14 @@ export class RetrievalController {
   /**
    * Requests a verdict for a contract change against an indexed snapshot.
    *
-   * @param body.runId - Index run of the head snapshot.
-   * @param body.query - Affected identifiers, space or comma separated.
-   * @param body.facts - Contract diff summary produced by static analysis.
-   * @returns Validated verdict with citations, plus raw output and token usage.
+   * @param body.runId - Index run identifying the snapshot; corpus and graph share it.
+   * @param body.affected - Identifiers changed by the diff; each must be adjudicated.
+   * @param body.anchors - Extra retrieval terms, typically the schema name; not required in claims.
+   * @param body.facts - Contract diff plus producer semantics, treated as ground truth.
+   * @returns Validation report, raw output, reasoning diagnostics, finish reason and usage.
    */
   @Post('verdict')
-  verdict(@Body() body: { runId: number; query: string; facts: string }) {
-    return this.verd.verdictFor(body.runId, body.query, body.facts);
+  verdict(@Body() body: { runId: number, affected: string[], anchors: string[], facts: string }) {
+    return this.verd.verdictFor(body.runId, body.affected, body.anchors, body.facts);
   }
 }

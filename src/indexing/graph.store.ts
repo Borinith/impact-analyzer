@@ -42,7 +42,7 @@ export class GraphStore {
         const toNode = idOf.get(`${e.toKind}:${e.toKey}`);
 
         if (!fromNode || !toNode) {
-          throw new Error(`dangling edge ${e.fromKind}:${e.fromKey} -> ${e.toKind}:${e.toKey}`);
+          throw new Error(`Dangling edge ${e.fromKind}:${e.fromKey} -> ${e.toKind}:${e.toKey}`);
         }
 
         return {

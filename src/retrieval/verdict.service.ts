@@ -4,6 +4,7 @@ import type { LlmClient } from '../llm/llm.client.js';
 import { FinishReason } from "../llm/llm.client.js";
 import { LLM } from "../llm/llm.module.js";
 import { ClientCorpusService } from "./client-corpus.service.js";
+import { parseTerms } from "./context-builder.js";
 import { detectStackHints } from "./stack-hints.js";
 import { parseVerdict } from "./verdict.parser.js";
 import { buildPrompt } from "./verdict.prompt.js";
@@ -21,27 +22,23 @@ export class VerdictService {
   /**
    * Produces a validated verdict for one contract change.
    *
-   * Pipeline: retrieve and pack context, prompt the model, parse, then validate
-   * every citation against the retrieved evidence.
-   *
-   * Three guards run on top of the validator, and each is reported separately
-   * because they call for different fixes: an exhausted output budget with empty
-   * content means a reasoning model never reached its answer; a prompt near the
-   * window limit means evidence may have been truncated at the front; an
-   * unparseable payload means the format was not respected. Any of them forces
-   * `uncertain`, since a confident verdict built on invisible or absent evidence
-   * is the failure this tool exists to prevent.
-   *
-   * Reasoning traces are surfaced as diagnostics only and never parsed as the
-   * verdict: they are the model's deliberation, not its answer.
+   * `affected` and `anchors` are separate because they play different roles:
+   * affected identifiers must each be adjudicated, while anchors only widen
+   * retrieval so that declarations proving absence reach the context. Feeding
+   * anchors into the coverage check demanded claims about the schema itself,
+   * which the model rightly did not produce.
    *
    * @param runId - Index run identifying the snapshot; corpus and graph share it.
-   * @param query - Identifiers affected by the change, e.g. a removed property name.
-   * @param facts - Contract diff from static analysis; treated as ground truth.
+   * @param affected - Identifiers changed by the diff; each must be adjudicated.
+   * @param anchors - Extra retrieval terms, typically the schema name; not required in claims.
+   * @param facts - Contract diff plus producer semantics, treated as ground truth.
    * @returns Validation report, raw output, reasoning diagnostics, finish reason and usage.
    */
-  async verdictFor(runId: number, query: string, facts: string) {
+  async verdictFor(runId: number, affected: string[], anchors: string[], facts: string) {
     const files = await this.corpus.listFiles(runId);
+    const affectedTerms = parseTerms(affected.join(' '));
+    const anchorTerms = parseTerms(anchors.join(' '));
+    const query = [...affectedTerms, ...anchorTerms].join(' ');
     const ctx = await this.corpus.buildContext(runId, query);
     const { system, user } = buildPrompt(facts, ctx.chunks, detectStackHints(files));
 
@@ -93,7 +90,7 @@ export class VerdictService {
     }
 
     const graphFiles = await this.corpus.graphFiles(runId);
-    const report = validateVerdict(parsed!, { chunks: ctx.chunks, dropped: ctx.dropped, graphFiles, terms: ctx.terms });
+    const report = validateVerdict(parsed!, { chunks: ctx.chunks, dropped: ctx.dropped, graphFiles, terms: affectedTerms });
 
     return { ...report, ...diagnostics };
   }
