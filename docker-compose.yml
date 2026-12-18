@@ -2,15 +2,11 @@ services:
   db:
     image: postgres:19
     environment:
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev}
-      POSTGRES_DB: impact
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: analyzer
     ports: ["127.0.0.1:5432:5432"]
     volumes:
       - pgdata19:/var/lib/postgresql
-
-  redis:
-    image: redis:7-alpine
-    ports: ["127.0.0.1:6379:6379"]
 
 volumes:
   pgdata19:

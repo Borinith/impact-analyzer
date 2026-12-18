@@ -14,7 +14,9 @@ export const SQL = Symbol('SQL');
       provide: SQL,
       inject: [ConfigService],
       useFactory: (config: ConfigService) =>
-        postgres(config.getOrThrow<string>('DATABASE_URL'), { max: 5 }),
+        postgres(config.getOrThrow<string>('DATABASE_URL'), {
+          password: config.getOrThrow<string>('POSTGRES_PASSWORD')
+        })
     },
     {
       provide: DB,
