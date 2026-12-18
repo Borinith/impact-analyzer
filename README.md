@@ -34,7 +34,7 @@ Manual detection means grepping every consumer repository for every changed iden
 3. **Judgement**: an LLM receives the diff plus the retrieved code and decides, per identifier, whether the consumer breaks.
 4. **Validation**: every citation is checked against the retrieved evidence. Claims with invented locations are rejected. A verdict that cannot be grounded is downgraded to `uncertain` rather than emitted.
 
-Output is a verdict with file:line citations, suitable for a pull-request comment.
+Output is a verdict with file: line citations, suitable for a pull-request comment.
 
 ## Business value
 
@@ -93,7 +93,7 @@ Ground truth labelled by grep; prose comments excluded. `recall@10` was 0.762 fo
 
 The optional/required pair is the important one: both verdicts rest on the *same* structural evidence — a field absent from the consumer's interface — yet must differ. A constant `breaking` would fail the optional case.
 
-Latency ~65s per verdict at ~26 tok/s. Zero hallucinated citations in the final runs; one hallucinated path (a duplicated directory segment) was caught and rejected earlier.
+Latency ~65s per verdict at ~24 tok/s. Zero hallucinated citations in the final runs; one hallucinated path (a duplicated directory segment) was caught and rejected earlier.
 
 ### Tests
 
@@ -113,7 +113,7 @@ Latency ~65s per verdict at ~26 tok/s. Zero hallucinated citations in the final 
 
 ## Limitations
 
-- **Citation precision is structurally biased.** Claims proving *absence* cite an interface declaration; claims proving *transmission* cite a call site. Neither line contains the queried identifier. Observed 0.18–1.000; low values were legitimate citations, not errors.
+- **Citation precision is structurally biased.** Claims proving *absence* cite an interface declaration; claims proving *transmission* cite a call site. Neither line contains the queried identifier. Observed 0.18-1.000; low values were legitimate citations, not errors.
 - **Parent deduplication removes call sites.** The model detects this and reports it in `missingEvidence`. A known loss, not a silent one.
 - **Context volume dilutes reasoning depth.** At equal reasoning budget, 17.6k characters yielded 3 claims while 24.8k yielded 1. Per-identifier decomposition is the indicated scaling path; not implemented.
 - **Reasoning budget is a quality knob.** Under-budgeting produces false `uncertain`. Removing the cap does not help: reasoning scaled linearly with the budget (17.9k → 36.0k characters) and produced no answer at all.

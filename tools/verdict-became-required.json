@@ -1,0 +1,6 @@
+{
+  "runId": 61,
+  "affected": ["comment"],
+  "anchors": ["Medicine"],
+  "facts": "Schema Medicine: property 'comment' became required (was optional) and is now non-nullable. The producer rejects create and update requests that omit a required property or send null for it. The producer rejects filter and order clauses whose columnName does not match a defined property."
+}

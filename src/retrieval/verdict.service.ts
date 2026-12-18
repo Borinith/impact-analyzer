@@ -1,5 +1,6 @@
-import { Inject, Injectable } from "@nestjs/common";
+import { BadRequestException, Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { ContractChange } from "../graph/contract-change.js";
 import type { LlmClient } from '../llm/llm.client.js';
 import { FinishReason } from "../llm/llm.client.js";
 import { LLM } from "../llm/llm.module.js";
@@ -20,27 +21,48 @@ export class VerdictService {
   ) { }
 
   /**
-   * Produces a validated verdict for one contract change.
+   * Produces a validated verdict for one adjudicable contract change.
    *
-   * `affected` and `anchors` are separate because they play different roles:
-   * affected identifiers must each be adjudicated, while anchors only widen
-   * retrieval so that declarations proving absence reach the context. Feeding
-   * anchors into the coverage check demanded claims about the schema itself,
-   * which the model rightly did not produce.
+   * Pipeline: retrieve and pack consumer code, prompt the model, parse its answer, then
+   * validate every citation against the retrieved evidence.
    *
-   * @param runId - Index run identifying the snapshot; corpus and graph share it.
-   * @param affected - Identifiers changed by the diff; each must be adjudicated.
-   * @param anchors - Extra retrieval terms, typically the schema name; not required in claims.
-   * @param facts - Contract diff plus producer semantics, treated as ground truth.
-   * @returns Validation report, raw output, reasoning diagnostics, finish reason and usage.
+   * The schema name and the affected identifiers play different roles and are kept apart:
+   * the schema widens retrieval so declarations proving absence reach the context, while
+   * only the affected identifiers must be adjudicated. Feeding the anchor into the coverage
+   * check demanded claims about the schema itself, which the model rightly did not produce.
+   *
+   * Three guards run on top of the validator, each reported separately because they call for
+   * different fixes: an exhausted output budget with empty content means a reasoning model
+   * never reached its answer; a prompt near the window limit means evidence may have been
+   * truncated at the front; an unparseable payload means the format was not respected. Any
+   * of them forces `uncertain`, since a confident verdict built on invisible or absent
+   * evidence is the failure this tool exists to prevent.
+   *
+   * Reasoning traces are surfaced as diagnostics only and never parsed as the verdict: they
+   * are the model's deliberation, not its answer.
+   *
+   * @param runId - Index run identifying the snapshot; corpus and graph share it so a verdict never mixes commits.
+   * @param change - Adjudicable unit from the diff mapper. Its `schema` is the retrieval
+   * anchor, its `affected` list the coverage requirement, its `facts` describe only what is
+   * new, and its `standing` carries producer behaviour unchanged by this diff.
+   * @returns Validation report (verdict, rejected claims, hallucinated and off-target
+   * citations, citation precision, client-grounded claim count, uncovered identifiers,
+   * forced-uncertainty reason) plus diagnostics: raw output, normalized and provider finish
+   * reasons, reasoning size and excerpts, token usage, context size and budget.
+   * @throws NotFoundException if the run does not exist.
+   * @throws Error with an actionable message on LLM transport failure, or with status and
+   * body when the provider rejects the request.
    */
-  async verdictFor(runId: number, affected: string[], anchors: string[], facts: string) {
+  async verdictFor(runId: number, change: ContractChange) {
+    if (!change?.schema || !change.affected?.length || !change.facts) {
+      throw new BadRequestException('Change requires schema, a non-empty affected list and facts');
+    }
+
     const files = await this.corpus.listFiles(runId);
-    const affectedTerms = parseTerms(affected.join(' '));
-    const anchorTerms = parseTerms(anchors.join(' '));
-    const query = [...affectedTerms, ...anchorTerms].join(' ');
+    const affectedTerms = parseTerms(change.affected.join(' '));
+    const query = [...affectedTerms, change.schema].join(' ');
     const ctx = await this.corpus.buildContext(runId, query);
-    const { system, user } = buildPrompt(facts, ctx.chunks, detectStackHints(files));
+    const { system, user } = buildPrompt(change, ctx.chunks, detectStackHints(files));
 
     const completion = await this.llm.complete(system, user);
     const parsed = parseVerdict(completion.text);
@@ -85,6 +107,13 @@ export class VerdictService {
           claims: [],
           missingEvidence: reasons
         },
+        rejected: [],
+        hallucinatedCitations: [],
+        offTargetCitations: [],
+        citationPrecision: null,
+        clientGroundedClaims: 0,
+        uncoveredTerms: [],
+        forcedUncertain: reasons[0],
         ...diagnostics
       };
     }

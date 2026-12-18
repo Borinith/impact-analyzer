@@ -1,8 +1,14 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import postgres from 'postgres';
 import { SQL } from '../database/database.module.js';
 import { NodeKind } from '../indexing/drafts.js';
 
+/**
+ * A graph node reached from a seed, with its shortest distance from that seed.
+ *
+ * `depth` is the minimum number of edges traversed, so a node reachable by several
+ * paths is reported once at its closest distance.
+ */
 export type AffectedNode = {
   kind: string;
   key: string;
@@ -12,6 +18,13 @@ export type AffectedNode = {
   depth: number;
 };
 
+/**
+ * A property whose type or format changed between two runs.
+ *
+ * `before`/`after` carry the OpenAPI type, `formatBefore`/`formatAfter` the format.
+ * Both pairs matter: `int32` → `int64` keeps the type `integer` and changes only the
+ * format, so a diff rendered from types alone would read "integer to integer".
+ */
 export type PropChange = {
   name: string;
   before: string | null;
@@ -20,6 +33,13 @@ export type PropChange = {
   formatAfter: string | null;
 };
 
+/**
+ * Differences for one schema between two index runs.
+ *
+ * `change` describes the schema itself; `typeChange` is set when only its type moved.
+ * The property arrays are independent: `requiredAdded` is NOT a subset of `added`,
+ * because an existing property can become required without being added.
+ */
 export type SchemaDiff = {
   key: string;
   change: 'added' | 'removed' | 'changed';
@@ -43,14 +63,53 @@ export type Seed = {
 
 @Injectable()
 export class GraphService {
+  /**
+   * @param sql - Postgres client injected via the SQL token.
+   */
   constructor(@Inject(SQL) private readonly sql: postgres.Sql) { }
 
+  /**
+   * Returns the most recent index run.
+   *
+   * Used as the default head when a caller does not name one. Assumes at least one run
+   * exists; on an empty database the destructured row is undefined and access throws.
+   *
+   * @returns Identifier of the newest run.
+   * @throws TypeError if no run has been indexed yet.
+   */
   async latestRunId(): Promise<number> {
     const [row] = await this.sql<{ id: number }[]>`
-      select id from index_runs order by id desc limit 1`;
+      select id
+      from index_runs
+      order by id desc
+      limit 1
+    `;
+
+    if (!row) {
+      throw new NotFoundException('No index run exists yet');
+    }
+
     return Number(row.id);
   }
 
+  /**
+   * Collects every node that depends on the given seeds, up to a bounded distance.
+   *
+   * Traversal follows **incoming** edges (`e.to_node` is already affected, `e.from_node`
+   * is added), so the result is the set of consumers of a seed, not its dependencies.
+   * That is the direction impact analysis needs: changing a schema affects the endpoints
+   * and schemas that reference it.
+   *
+   * The recursive term uses `union`, not `union all`, so a node is visited once and
+   * cycles terminate. `maxDepth` bounds the walk independently of cycle detection.
+   *
+   * @param runId - Index run whose graph is traversed; edges and nodes must share it.
+   * @param seeds - Starting nodes, matched on both key and `kind:key` so that a schema
+   * and an endpoint sharing a name are not conflated.
+   * @param maxDepth - Maximum edge distance from a seed; defaults to 6.
+   * @returns Affected nodes with their minimum depth, ordered by depth then kind and key.
+   * Empty array when no seeds are given.
+   */
   async findAffected(runId: number, seeds: Seed[], maxDepth = 6): Promise<AffectedNode[]> {
     if (!seeds.length) {
       return [];
@@ -80,6 +139,23 @@ export class GraphService {
     `;
   }
 
+  /**
+   * Diffs every schema between two index runs.
+   *
+   * Four independent comparisons are merged per schema: properties (added, removed,
+   * retyped), the schema's own presence and type, the `required` list, and enum members.
+   * They are independent on purpose - a property can become required without being
+   * added, and an enum can lose a member without any property changing.
+   *
+   * A schema appearing in only one run yields all of its properties as added or removed.
+   * Callers rendering per-property statements should collapse schema-level additions and
+   * removals into one statement, or a new DTO will produce one claim per field.
+   *
+   * @param runA - Baseline run.
+   * @param runB - Head run.
+   * @returns One entry per schema that differs in any of the four comparisons; schemas
+   * identical in all of them are absent.
+   */
   async diffSchemas(runA: number, runB: number): Promise<SchemaDiff[]> {
     const propRows = await this.sql<{
       schema: string;
@@ -223,6 +299,16 @@ export class GraphService {
     return [...bySchema.values()];
   }
 
+  /**
+   * Diffs endpoint presence between two runs.
+   *
+   * Only additions and removals are detected; a changed payload type surfaces through
+   * {@link diffSchemas} and the graph edges, not here.
+   *
+   * @param runA - Baseline run.
+   * @param runB - Head run.
+   * @returns Endpoints present in exactly one run, labelled `added` or `removed`.
+   */
   async diffEndpoints(runA: number, runB: number) {
     return this.sql<{ key: string; change: 'added' | 'removed' }[]>`
     with a as (
@@ -242,6 +328,17 @@ export class GraphService {
     `;
   }
 
+  /**
+   * Diffs the `required` lists of every schema.
+   *
+   * Independent of property presence: an existing property moving from optional to
+   * required appears here as `required_added` and nowhere in the property diff. That
+   * transition is a tightening and can break consumers that omit the field.
+   *
+   * @param runA - Baseline run.
+   * @param runB - Head run.
+   * @returns Per-schema property names whose requiredness changed.
+   */
   async diffRequired(runA: number, runB: number) {
     return this.sql<{
       schema: string;
@@ -268,6 +365,16 @@ export class GraphService {
     `;
   }
 
+  /**
+   * Diffs enum members of every schema.
+   *
+   * A removed member can break a consumer that sends or reads it even though no property
+   * changed, which is why members are compared separately from properties.
+   *
+   * @param runA - Baseline run.
+   * @param runB - Head run.
+   * @returns Per-schema member names added or removed.
+   */
   async diffEnumMembers(runA: number, runB: number) {
     return this.sql<{
       schema: string;
@@ -294,6 +401,15 @@ export class GraphService {
     `;
   }
 
+  /**
+   * Resolves run identifiers to their repository and commit.
+   *
+   * Postgres returns `bigint` as a string, so identifiers are converted before being
+   * used as Map keys; without the conversion a numeric lookup would miss.
+   *
+   * @param ids - Run identifiers to resolve.
+   * @returns Map from numeric run id to repository and commit; missing ids are absent.
+   */
   async runInfo(ids: number[]): Promise<Map<number, { repo: string; commitSha: string }>> {
     const rows = await this.sql<{ id: string; repo: string; commit_sha: string }[]>`
       select id, repo, commit_sha
@@ -304,6 +420,17 @@ export class GraphService {
     return new Map(rows.map((r) => [Number(r.id), { repo: r.repo, commitSha: r.commit_sha }]));
   }
 
+  /**
+   * Maps changed files to graph seeds so analysis can be scoped to a pull request.
+   *
+   * Filtering by kind lets a caller ask only for schemas and endpoints, ignoring nodes
+   * that cannot start an impact walk.
+   *
+   * @param runId - Index run whose nodes are searched.
+   * @param files - Repository-relative paths from the pull request diff.
+   * @param kinds - Node kinds to accept as seeds.
+   * @returns Matching seeds; empty array when no files are given.
+   */
   async nodesByFiles(runId: number, files: string[], kinds: NodeKind[]): Promise<Seed[]> {
     if (!files.length) {
       return [];

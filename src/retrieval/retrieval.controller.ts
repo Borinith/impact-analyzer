@@ -1,4 +1,5 @@
 import { Body, Controller, Get, ParseIntPipe, Post, Query } from '@nestjs/common';
+import { ContractChange } from '../graph/contract-change.js';
 import { ClientCorpusService } from "./client-corpus.service.js";
 import { VerdictService } from './verdict.service.js';
 
@@ -25,16 +26,17 @@ export class RetrievalController {
   }
 
   /**
-   * Requests a verdict for a contract change against an indexed snapshot.
+   * Requests a verdict for one contract change against an indexed consumer snapshot.
    *
-   * @param body.runId - Index run identifying the snapshot; corpus and graph share it.
-   * @param body.affected - Identifiers changed by the diff; each must be adjudicated.
-   * @param body.anchors - Extra retrieval terms, typically the schema name; not required in claims.
-   * @param body.facts - Contract diff plus producer semantics, treated as ground truth.
-   * @returns Validation report, raw output, reasoning diagnostics, finish reason and usage.
+   * The change is passed as a single object rather than loose fields so that its facts,
+   * affected identifiers and standing behavior cannot come from different changes.
+   *
+   * @param body.runId - Index run of the consumer snapshot.
+   * @param body.change - Adjudicable unit: schema anchor, affected identifiers, new-change facts and standing producer behavior.
+   * @returns Validated verdict with citations, plus raw output, reasoning diagnostics, finish reason and token usage.
    */
   @Post('verdict')
-  verdict(@Body() body: { runId: number, affected: string[], anchors: string[], facts: string }) {
-    return this.verd.verdictFor(body.runId, body.affected, body.anchors, body.facts);
+  verdict(@Body() body: { runId: number; change: ContractChange }) {
+    return this.verd.verdictFor(body.runId, body.change);
   }
 }

@@ -53,11 +53,13 @@ export const LLM = Symbol('LLM');
           });
         }
         else if (api === 'anthropic') {
-          return new AnthropicClient(
+          return new AnthropicClient({
+            baseUrl,
             apiKey,
             model,
-            Number(config.getOrThrow('LLM_OUTPUT_RESERVE'))
-          );
+            maxOutputTokens: Number(config.getOrThrow('LLM_OUTPUT_RESERVE')),
+            timeoutMs: Number(config.getOrThrow('LLM_TIMEOUT_MS'))
+          });
         }
         else {
           throw new Error('APIs must be compatible with OpenAI or Anthropic');

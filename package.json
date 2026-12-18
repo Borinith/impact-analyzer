@@ -1,10 +1,10 @@
 {
   "name": "impact-analyzer",
-  "version": "0.0.1",
-  "description": "",
-  "author": "",
+  "version": "0.1.0",
+  "description": "Catches breaking API contract changes across repositories before merge. Static analysis decides what changed; an LLM judges consumer impact and every citation is validated against retrieved code.",
+  "author": "Borinith",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "build": "nest build",

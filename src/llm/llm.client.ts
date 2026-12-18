@@ -3,14 +3,18 @@ export type CompletionUsage = {
   completionTokens: number;
 };
 
-/** Provider-independent reason a completion stopped. */
+/**
+ * Provider-independent reason a completion stopped.
+ */
 export enum FinishReason {
   Stop = 'stop',
   Length = 'length',
   Other = 'other'
 }
 
-/** Raw completion plus the metadata needed to detect truncation. */
+/**
+ * Raw completion plus the metadata needed to detect truncation.
+ */
 export type CompletionResult = {
   text: string;
   finishReason: FinishReason;

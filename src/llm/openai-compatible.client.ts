@@ -1,5 +1,6 @@
 import { Agent } from 'undici';
 import { CompletionResult, FinishReason, LlmClient } from './llm.client.js';
+import { transportError } from './transport-error.js';
 
 export type OpenAiCompatibleOptions = {
   baseUrl: string;
@@ -30,7 +31,7 @@ export class OpenAiCompatibleClient implements LlmClient {
   constructor(private readonly opts: OpenAiCompatibleOptions) {
     this.dispatcher = new Agent({
       headersTimeout: opts.timeoutMs,
-      bodyTimeout: opts.timeoutMs,
+      bodyTimeout: opts.timeoutMs
     });
   }
 
@@ -52,23 +53,29 @@ export class OpenAiCompatibleClient implements LlmClient {
    * @throws Error with status and body when the provider rejects the request.
    */
   async complete(system: string, user: string): Promise<CompletionResult> {
-    const res = await fetch(`${this.opts.baseUrl}/chat/completions`, {
-      method: 'POST',
-      dispatcher: this.dispatcher,
-      headers: {
-        'content-type': 'application/json',
-        ...(this.opts.apiKey ? { authorization: `Bearer ${this.opts.apiKey}` } : {}),
-      },
-      body: JSON.stringify({
-        model: this.opts.model,
-        temperature: 0,
-        max_tokens: this.opts.maxOutputTokens,
-        messages: [
-          { role: 'system', content: system },
-          { role: 'user', content: user }
-        ]
-      })
-    } as RequestInit);
+    let res: Response;
+
+    try {
+      res = await fetch(`${this.opts.baseUrl}/chat/completions`, {
+        method: 'POST',
+        dispatcher: this.dispatcher,
+        headers: {
+          'content-type': 'application/json',
+          ...(this.opts.apiKey ? { authorization: `Bearer ${this.opts.apiKey}` } : {}),
+        },
+        body: JSON.stringify({
+          model: this.opts.model,
+          temperature: 0,
+          max_tokens: this.opts.maxOutputTokens,
+          messages: [
+            { role: 'system', content: system },
+            { role: 'user', content: user }
+          ]
+        })
+      } as RequestInit);
+    } catch (err) {
+      throw transportError(err, this.opts.baseUrl);
+    }
 
     if (!res.ok) {
       throw new Error(`LLM ${res.status}: ${await res.text()}`);
