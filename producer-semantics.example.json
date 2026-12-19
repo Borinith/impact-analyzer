@@ -1,0 +1,10 @@
+{
+  "owner/name": {
+    "statements": [
+      "The producer matches columnName to property names case-insensitively.",
+      "The producer rejects filter and order clauses whose columnName does not match a defined property.",
+      "The producer rejects create and update requests that omit a required property or send null for it.",
+      "The producer assigns explicit numeric values to enum members; adding a member does not change existing values."
+    ]
+  }
+}

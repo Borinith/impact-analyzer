@@ -45,6 +45,7 @@ Rules:
   (a) the consumer sends an identifier the producer no longer defines -> breaking;
   (b) the consumer forwards whole objects unchanged, so new optional fields pass through -> safe;
   (c) the consumer's model lacks a NEW OPTIONAL field -> not a regression; report it as "feature not adopted", status safe.
+  (d) A new enum member is additive -> safe, PROVIDED existing members keep their values. If value stability is not stated in the facts, put it in missingEvidence; do not assume it. A removed enum member breaks a consumer that sends or reads it.
 - If the provided code does not determine the answer, use status "uncertain" and list
   what is missing in missingEvidence. Do not guess.
 ${stack}

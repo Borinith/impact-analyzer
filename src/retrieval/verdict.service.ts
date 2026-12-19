@@ -6,6 +6,7 @@ import { FinishReason } from "../llm/llm.client.js";
 import { LLM } from "../llm/llm.module.js";
 import { ClientCorpusService } from "./client-corpus.service.js";
 import { parseTerms } from "./context-builder.js";
+import { ProducerSemantics } from "./producer-semantics.js";
 import { detectStackHints } from "./stack-hints.js";
 import { parseVerdict } from "./verdict.parser.js";
 import { buildPrompt } from "./verdict.prompt.js";
@@ -17,7 +18,8 @@ export class VerdictService {
   constructor(
     private readonly corpus: ClientCorpusService,
     @Inject(LLM) private readonly llm: LlmClient,
-    private readonly config: ConfigService
+    private readonly config: ConfigService,
+    private readonly semantics: ProducerSemantics
   ) { }
 
   /**
@@ -44,7 +46,7 @@ export class VerdictService {
    * @param runId - Index run identifying the snapshot; corpus and graph share it so a verdict never mixes commits.
    * @param change - Adjudicable unit from the diff mapper. Its `schema` is the retrieval
    * anchor, its `affected` list the coverage requirement, its `facts` describe only what is
-   * new, and its `standing` carries producer behaviour unchanged by this diff.
+   * new, and its `standing` carries producer behavior unchanged by this diff.
    * @returns Validation report (verdict, rejected claims, hallucinated and off-target
    * citations, citation precision, client-grounded claim count, uncovered identifiers,
    * forced-uncertainty reason) plus diagnostics: raw output, normalized and provider finish
@@ -55,14 +57,25 @@ export class VerdictService {
    */
   async verdictFor(runId: number, change: ContractChange) {
     if (!change?.schema || !change.affected?.length || !change.facts) {
-      throw new BadRequestException('Change requires schema, a non-empty affected list and facts');
+      throw new BadRequestException('change requires schema, a non-empty affected list and facts');
     }
 
-    const files = await this.corpus.listFiles(runId);
     const affectedTerms = parseTerms(change.affected.join(' '));
-    const query = [...affectedTerms, change.schema].join(' ');
+
+    if (!affectedTerms.length) {
+      throw new BadRequestException('affected contains no usable identifier after sanitization');
+    }
+
+    const standing = change.standing?.length
+      ? change.standing
+      : this.semantics.forRepo(await this.corpus.runRepo(runId));
+
+    const effective: ContractChange = { ...change, standing };
+
+    const files = await this.corpus.listFiles(runId);
+    const query = [...affectedTerms, effective.schema].join(' ');
     const ctx = await this.corpus.buildContext(runId, query);
-    const { system, user } = buildPrompt(change, ctx.chunks, detectStackHints(files));
+    const { system, user } = buildPrompt(effective, ctx.chunks, detectStackHints(files));
 
     const completion = await this.llm.complete(system, user);
     const parsed = parseVerdict(completion.text);
@@ -119,7 +132,12 @@ export class VerdictService {
     }
 
     const graphFiles = await this.corpus.graphFiles(runId);
-    const report = validateVerdict(parsed!, { chunks: ctx.chunks, dropped: ctx.dropped, graphFiles, terms: affectedTerms });
+    const report = validateVerdict(parsed!, {
+      chunks: ctx.chunks,
+      dropped: ctx.dropped,
+      graphFiles,
+      terms: affectedTerms
+    });
 
     return { ...report, ...diagnostics };
   }

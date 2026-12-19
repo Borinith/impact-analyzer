@@ -3,11 +3,6 @@
   "change": {
     "schema": "Medicine",
     "affected": ["comment", "count", "shortName"],
-    "facts": "Schema Medicine: property 'comment' removed. Schema Medicine: property 'count' changed type from integer(int32) to integer(int64). Schema Medicine: optional property 'shortName' added.",
-    "standing": [
-      "The producer matches columnName to property names case-insensitively.",
-      "The producer rejects filter and order clauses whose columnName does not match a defined property.",
-      "The producer rejects create and update requests that omit a required property or send null for it."
-    ]
+    "facts": "Schema Medicine: property 'comment' removed. Schema Medicine: property 'count' changed type from integer(int32) to integer(int64). Schema Medicine: optional property 'shortName' added."
   }
 }

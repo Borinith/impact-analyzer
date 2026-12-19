@@ -9,42 +9,42 @@ A producer removes a field from a response schema. The consumer's TypeScript kee
 It breaks because the coupling is invisible to the compiler:
 
 ```ts
-// base-entity.component.ts:231 — a string literal, not a typed reference
-out.push({ columnName: 'Comment', valueType: ValueTypeEnum.String, ... });
+// list.component.ts — a string literal, not a typed reference
+out.push({ columnName: 'Comment', valueType: ValueType.String, ... });
 ```
 
 ```html
-<!-- medicine.component.html:239 — a template binding, not TypeScript at all -->
+<!-- list.component.html — a template binding, not TypeScript at all -->
 <mat-header-cell mat-sort-header="Comment">
 ```
 
 ```ts
-// medicine.model.ts — an interface, erased at runtime; it strips nothing
-interface Medicine { comment: string | null; }
+// item.model.ts — an interface, erased at runtime; it strips nothing
+interface Item { comment: string | null; }
 ```
 
-None of these three produce a compile error when the producer drops `comment`. The filter clause is rejected at runtime, the column renders empty, and typed values are silently discarded. The failure surfaces in QA or in production, days after the merge that caused it.
+None of these produce a compile error when the producer drops `comment`. The filter clause is rejected at runtime, the column renders empty, and typed values are silently discarded. The failure surfaces in QA or in production, days after the merge that caused it.
 
 Manual detection means grepping every consumer repository for every changed identifier, knowing which hits are real couplings and which are prose. It does not scale, and it is not done consistently.
 
 ## What it does
 
-1. **Static analysis** builds a schema graph from the producer at two commits and diffs it: properties added, removed, renamed, retyped; endpoints and their payload types.
-2. **Retrieval** indexes consumer repositories — TypeScript *and* HTML templates — into semantic chunks (method, class, template element) and finds the chunks that reference the affected identifiers.
+1. **Static analysis** builds a schema graph from the producer at two commits and diffs it: properties added, removed, retyped; requiredness tightened or relaxed; enum members added or removed; endpoints and their payload types.
+2. **Retrieval** indexes consumer repositories — TypeScript *and* HTML templates — into semantic chunks (method, class, template element) and finds the chunks referencing affected identifiers.
 3. **Judgement**: an LLM receives the diff plus the retrieved code and decides, per identifier, whether the consumer breaks.
-4. **Validation**: every citation is checked against the retrieved evidence. Claims with invented locations are rejected. A verdict that cannot be grounded is downgraded to `uncertain` rather than emitted.
+4. **Validation**: every citation is checked against the retrieved evidence. Claims with invented locations are rejected. A verdict that cannot be grounded is downgraded to `uncertain`.
 
-Output is a verdict with file: line citations, suitable for a pull-request comment.
+Output is a verdict with `file:line` citations, suitable for a pull-request comment.
 
 ## Business value
 
-**Mechanism.** The tool moves detection from production to the producer's pull request, across repository boundaries, without requiring consumer teams to change anything.
+**Mechanism.** Detection moves from production to the producer's pull request, across repository boundaries, without requiring consumer teams to change anything.
 
 **What it replaces.** Manual cross-repo grep, a QA cycle that discovers the break late, or an incident. The expensive part is not the fix — it is finding out.
 
 **Why false alarms matter more than misses here.** A reviewer who sees one wrong "breaking" stops reading the rest. So `safe` is deliberately harder to emit than `breaking`: it requires at least one claim grounded in consumer code, and every affected identifier must be adjudicated. Adding an optional field is reported as "feature not adopted", not as a break.
 
-**What is not proven.** No measurement of time saved, no false-positive rate at scale. Five verdict cases on one repository establish that the mechanism works, not that it pays for itself. Treat the ROI as a hypothesis with a plausible mechanism.
+**What is not proven.** No measurement of time saved, no false-positive rate at scale. Eight cases on one repository establish that the mechanism works, not that it pays for itself. Treat the ROI as a hypothesis with a plausible mechanism.
 
 ## Design principles
 
@@ -52,21 +52,26 @@ Output is a verdict with file: line citations, suitable for a pull-request comme
 
 **Evidence or silence.** Truncated context, exhausted output budget, unparseable output, or unadjudicated identifiers all force `uncertain`. A confident verdict built on code the model never saw is the exact failure this tool exists to prevent.
 
-**Asymmetric error cost.** A missed break is expensive; a false alarm destroys trust. Guards therefore downgrade `safe` aggressively and leave `breaking` intact.
+**Asymmetric error cost.** A missed break is expensive; a false alarm destroys trust. Guards downgrade `safe` aggressively and leave `breaking` intact.
 
-**Measure, do not assume.** Nine defects were found by metrics and failing cases rather than by inspection. Several were in our own bookkeeping, not in the model.
+**Three layers stay separate.** Universal rules live in the prompt, per-producer behavior in configuration, per-change facts in the diff. Merging the last two caused a mass false positive.
+
+**Measure, do not assume.** Eleven defects were found by metrics and failing cases rather than by inspection. Several were in our own bookkeeping, not in the model.
 
 ## Architecture and technology choices
 
 | Component | Choice | Why |
 |---|---|---|
-| Service | NestJS + TypeScript | DI keeps the corpus, verdict and LLM layers separable and testable |
+| Service | NestJS + TypeScript | DI keeps corpus, verdict and LLM layers separable and testable |
 | Storage & search | PostgreSQL + Drizzle | Full-text search with `ts_rank` in the same database; typed migrations; no separate search service to operate |
 | TS chunking | tree-sitter | Retrieval units are semantic (method, class), not arbitrary line windows |
 | HTML chunking | parse5 | Angular templates are real consumers; a regex would miss nested bindings |
 | Retrieval | Postgres FTS, not embeddings | Deterministic, explainable, no vector infrastructure. Measured precision 1.000 — embeddings would add cost without a demonstrated need |
+| Diff → verdict | Pure mapper | `SchemaDiff[]` becomes adjudicable units with generated facts; one bounded model call per schema |
 | LLM | Provider-agnostic adapters | OpenAI-compatible (incl. local servers) and Anthropic; switching is configuration |
-| Tests | Vitest | 35 deterministic tests, runnable without a model |
+| Tests | Vitest | Deterministic tests, runnable without a model |
+
+Retrieval anchors and affected identifiers are kept apart: the schema name widens retrieval so declarations proving absence reach the context, while only changed identifiers must be adjudicated.
 
 The deterministic layers are tested without any model call. The parser and validator were written and tested **before** the model was connected, so that when the model hallucinated, there was already something to catch it.
 
@@ -74,32 +79,69 @@ The deterministic layers are tested without any model call. The parser and valid
 
 ### Retrieval (deterministic)
 
+Two identifiers from the consumer corpus, labelled by grep; prose comments excluded. Identifier names are anonymized here.
+
 | query | chunks after dedup | precision | recall |
 |---|---|---|---|
-| `comment` | 9 | 1.000 | 1.000 |
-| `expirationDate` | 12 | 1.000 | 1.000 |
+| field A | 9 | 1.000 | 1.000 |
+| field B | 12 | 1.000 | 1.000 |
 
-Ground truth labelled by grep; prose comments excluded. `recall@10` was 0.762 for `expirationDate`, which is why the context budget is measured in characters rather than a fixed top-k.
+`recall@10` was 0.762 for field B: ten chunks did not cover every consumer line. That is why the context budget is measured in characters rather than a fixed top-k — a fixed k truncates silently, without recording what was lost, and the verdict would rest on invisible evidence.
 
 ### Verdicts (local 9B model, reasoning budget 1024)
 
-| contract change | expected | result | output tokens |
+| contract change | expected | result |
+|---|---|---|
+| property removed | breaking | breaking |
+| three properties at once | breaking | breaking |
+| optional property added | safe | safe |
+| required property added | breaking | breaking |
+| property renamed | breaking | breaking |
+| property became required | breaking | breaking |
+| property became optional | safe | safe |
+| enum member added | safe | safe |
+
+Latency ~1 minute per verdict at ~25 tok/s.
+
+Two pairs rest on **identical retrieved evidence** and must yield opposite verdicts:
+
+- optional added (safe) vs required added (breaking) — both cite a field absent from the consumer's interface
+- became optional (safe) vs became required (breaking) — both cite `string | null` and the same normalization line; retrieved context is byte-identical at 24 964 characters
+
+The verdict is driven by the direction of the change, not by the identifier or the shape of the evidence. A constant `breaking` scores 62.5%, a constant `safe` 37.5%.
+
+### Reasoning cost depends on evidence completeness
+
+Supplying missing rules and producer semantics reduced deliberation rather than increasing it:
+
+| case | before | after | change |
 |---|---|---|---|
-| property removed | breaking | breaking | 1444 |
-| three properties at once | breaking | breaking | 2136 |
-| optional property added | safe | safe | 2138 |
-| required property added | breaking | breaking | 1426 |
-| property renamed | breaking | breaking | 1164 |
+| three properties, reasoning budget 4096 | 17 969 chars | 12 172 | −32% |
+| enum member added, budget 1024 | 4 640 chars | 3 246 | −30% |
 
-The optional/required pair is the important one: both verdicts rest on the *same* structural evidence — a field absent from the consumer's interface — yet must differ. A constant `breaking` would fail the optional case.
+In the second case the model also finished deliberating on its own for the first time; every earlier run ended with the server's forced wrap-up message. More complete input meant less thinking, not more.
 
-Latency ~65s per verdict at ~24 tok/s. Zero hallucinated citations in the final runs; one hallucinated path (a duplicated directory segment) was caught and rejected earlier.
+### Guards in action
+
+The validator caught a hallucination class we had not anticipated: correct line numbers attached to the wrong file — a line belonging to the list component was attributed to a small models file, where that line number does not exist. Both citations were rejected; the claims survived on their second valid citation, so the verdict stayed correct. Earlier it caught a duplicated directory segment in a path.
 
 ### Tests
 
-35 unit tests: parser 12, validator 17, context builder 6.
+46 tests in 5 files, all passing without a model or a database:
 
-### Defects found by measurement
+| file | tests | covers |
+|---|---|---|
+| `verdict.validator.spec.ts` | 19 | citation validation, coverage, error-cost asymmetry |
+| `verdict.parser.spec.ts` | 12 | JSON extraction, status and claim normalization |
+| `contract-change.spec.ts` | 8 | diff → adjudicable units, requiredness distinctions |
+| `context-builder.spec.ts` | 6 | whole-token matching, absolute line numbers |
+| `app.controller.spec.ts` | 1 | Nest scaffold smoke test |
+
+The parser and validator were written and tested **before** the model was connected, so that when the model hallucinated there was already something to catch it.
+
+## Defects found by measurement
+
+Each was found by a metric or a failing case, not by inspection:
 
 1. Dot-qualified access (`item.comment`) was invisible to the search index.
 2. HTML comments were indexed as code, producing false positives.
@@ -108,63 +150,44 @@ Latency ~65s per verdict at ~24 tok/s. Zero hallucinated citations in the final 
 5. Without line numbers the model counted lines itself and produced off-by-one citations. Numbering raised citation precision from 0.000 to 1.000.
 6. Substring term matching diverged from the index's whole-lexeme matching, keeping a parent chunk alive on a plural form and forcing false `uncertain`.
 7. Greedy JSON extraction broke on braces in prose and discarded a correct `safe`.
-8. Retrieval anchors were fed into the coverage check, demanding claims about the schema.
+8. Retrieval anchors were fed into the coverage check, demanding claims about the schema itself.
 9. `missingEvidence` objects were silently dropped by a string-only filter.
+10. Change facts and standing producer behavior were merged into one block. The model read a long-standing rejection rule as newly introduced and declared six unchanged properties broken. Separating the sections and stating case-insensitive matching removed it.
+11. An unsupported assumption supported a `safe` verdict: the model asserted that existing enum values were retained, which the facts never stated — and which matters, because inserting a member can shift implicit values. A rule for enum members plus an explicit semantics statement turned it into a cited assumption.
 
 ## Limitations
 
-- **Citation precision is structurally biased.** Claims proving *absence* cite an interface declaration; claims proving *transmission* cite a call site. Neither line contains the queried identifier. Observed 0.18-1.000; low values were legitimate citations, not errors.
+- **Citation precision is undefined for absence claims.** A claim proving an identifier is unused cannot cite a line containing it. Observed 0.000 on the enum case with five legitimate citations: the member appears nowhere in the corpus, so an on-target citation is impossible by construction. Across cases the value ranged 0.000-1.000; the low ones were correct behavior, not errors.
+- **Claim prose may name locations absent from its citations.** Observed once: after the validator rejected wrong-file citations, the text still referred to those lines. The verdict was correct but the strongest evidence was described rather than cited.
 - **Parent deduplication removes call sites.** The model detects this and reports it in `missingEvidence`. A known loss, not a silent one.
-- **Context volume dilutes reasoning depth.** At equal reasoning budget, 17.6k characters yielded 3 claims while 24.8k yielded 1. Per-identifier decomposition is the indicated scaling path; not implemented.
+- **Context volume dilutes reasoning depth.** At equal reasoning budget, 17.6k characters yielded 3 claims while 24.8k yielded 1. Per-schema decomposition is implemented; per-identifier is not.
 - **Reasoning budget is a quality knob.** Under-budgeting produces false `uncertain`. Removing the cap does not help: reasoning scaled linearly with the budget (17.9k → 36.0k characters) and produced no answer at all.
-- **Producer semantics must be supplied in `facts`.** Without them the model correctly hedges. This was our gap, not a model failure.
-- **One stack, one repository, one snapshot.** Stack detection has a single verified rule (Angular). No cross-repository validation.
-- **The three-property case was not re-run** after the rule forbidding unsupported producer-behavior claims was added. One fabricated causal claim was observed there; its removal is unverified.
+- **Producer semantics must be authored.** They are not derivable from a diff. Without them the model correctly hedges. A wrong statement changes the expected verdict, so it must be verified against the producer.
+- **The case set was authored by the prompt's author.** Eight cases, no held-out set, one repository, one stack (Angular). This validates the mechanism; it does not measure quality.
 
 ## Installation
 
 ### Prerequisites
 
 - Node.js 20+
-- Docker (for PostgreSQL)
+- Docker
 - A GitHub personal access token with read access to the repositories you analyze
 - Either a local OpenAI-compatible server (Ollama, Atomic Chat, LM Studio) **or** an OpenAI/Anthropic API key
 
-### 1. Database
-
-```bash
-docker compose up -d
-```
-
-`docker-compose.yml`:
-
-```yaml
-services:
-  db:
-    image: postgres:19
-    environment:
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: analyzer
-    ports: ["127.0.0.1:5432:5432"]
-    volumes:
-      - pgdata19:/var/lib/postgresql
-
-volumes:
-  pgdata19:
-```
-
-### 2. Configure
+### 1. Configure
 
 ```bash
 cp .env.example .env
+cp producer-semantics.example.json producer-semantics.json
 ```
 
-Fill in `GITHUB_TOKEN` and the LLM block. Everything else has working defaults.
+Fill in `POSTGRES_PASSWORD`, `GITHUB_TOKEN` and the LLM block. Everything else has working defaults.
 
 `.env.example`:
 
 ```dotenv
 DATABASE_URL=postgres://postgres:dev@localhost:5432/analyzer
+POSTGRES_PASSWORD=dev
 GITHUB_TOKEN=
 
 # Root of the consumer code inside the repository
@@ -195,17 +218,93 @@ LLM_MODEL=<model>
 LLM_API_KEY=sk-...
 ```
 
-### 3. Install and run
+`producer-semantics.json` declares how the producer validates requests. These statements are not derivable from a schema diff and are authored once per producer:
 
-```bash
-npm ci
-npm run db:migrate
-npm run start:dev
+```json
+{
+  "owner/name": {
+    "statements": [
+      "The producer matches columnName to property names case-insensitively.",
+      "The producer rejects filter and order clauses whose columnName does not match a defined property.",
+      "The producer rejects create and update requests that omit a required property or send null for it.",
+      "The producer assigns explicit numeric values to enum members; adding a member does not change existing values."
+    ]
+  }
+}
 ```
 
-Configuration is validated at boot: a missing provider, model or URL fails immediately with a named variable, not at the first request.
+Without an entry the prompt states that no producer behavior beyond the change is known, and verdicts hedge instead of guessing. Verify each statement against the producer: a wrong one changes the verdict.
 
-### 4. Index a consumer snapshot
+### 2. Start
+
+```bash
+docker compose up -d
+```
+
+`docker-compose.yml`:
+
+```yaml
+services:
+  db:
+    image: postgres:19
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: analyzer
+    ports: ["127.0.0.1:5432:5432"]
+    volumes:
+      - pgdata19:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d analyzer"]
+      interval: 3s
+      retries: 20
+
+  app:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@db:5432/analyzer
+      LLM_BASE_URL: http://host.docker.internal:1337/v1
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports: ["3000:3000"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata19:
+```
+
+`DATABASE_URL` and `LLM_BASE_URL` are overridden because inside the compose network `localhost` means the container itself: the database is `db`, and a model server running on the host is `host.docker.internal`.
+
+`Dockerfile`:
+
+```dockerfile
+FROM node:20-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY package*.json ./
+COPY tools/ ./tools/
+RUN npm ci
+COPY . .
+RUN npm run build
+RUN npm test
+CMD ["sh", "-c", "npm run db:migrate && node dist/main.js"]
+```
+
+`bookworm-slim`, not alpine: tree-sitter builds through node-gyp, which regularly fails on musl. Migrations run on start so there is no separate step to forget.
+
+For development without Docker, run only the database and start the app locally:
+
+```bash
+docker compose up -d db
+npm ci && npm run db:migrate && npm run start:dev
+```
+
+Configuration is validated at boot: a missing provider, model or URL fails immediately with a named variable, not at the first request. Transport failures name the endpoint and the remedy instead of reporting `fetch failed`.
+
+### 3. Index a consumer snapshot
 
 ```bash
 curl -X POST http://localhost:3000/retrieval/ingest \
@@ -215,16 +314,18 @@ curl -X POST http://localhost:3000/retrieval/ingest \
 
 Returns a `runId`. The corpus and the schema graph share it, so a verdict never mixes snapshots.
 
-### 5. Ask for a verdict
+### 4. Ask for a verdict
 
 `verdict.json`:
 
 ```json
 {
   "runId": 1,
-  "affected": ["comment"],
-  "anchors": ["Medicine"],
-  "facts": "Schema Medicine: property 'comment' removed (was nullable string). The producer rejects filter and order clauses whose columnName does not match a defined property."
+  "change": {
+    "schema": "Order",
+    "affected": ["note"],
+    "facts": "Schema Order: property 'note' removed."
+  }
 }
 ```
 
@@ -233,18 +334,23 @@ curl -X POST http://localhost:3000/retrieval/verdict \
   -H "Content-Type: application/json" -d @verdict.json
 ```
 
-`affected` are the changed identifiers — each must be adjudicated. `anchors` only widen retrieval so that declarations proving absence reach the context.
+- `schema` — retrieval anchor, so declarations proving absence reach the context
+- `affected` — changed identifiers; each must be adjudicated or the verdict is downgraded
+- `facts` — only what is **new** in this diff
+- `standing` — optional override; otherwise taken from `producer-semantics.json`
+
+Facts and standing behavior are rendered as separate labelled sections. Merging them let the model read a long-standing rule as newly introduced.
 
 ### Verify the installation
 
 ```bash
-npm test          # 35 tests, no model required
+npm test          # 46 tests, no model required
 ```
 
 Then check retrieval before involving the model:
 
 ```bash
-curl "http://localhost:3000/retrieval/context?run=1&q=comment"
+curl "http://localhost:3000/retrieval/context?run=1&q=<identifier>"
 ```
 
 Non-empty `chunks` and `dropped: []` mean the corpus and budget are healthy.
@@ -259,13 +365,16 @@ Non-empty `chunks` and `dropped: []` mean the corpus and budget are healthy.
 | `LLM_CHARS_PER_TOKEN` | Conservative estimate for budgeting; actual usage is checked after each call |
 | `LLM_TIMEOUT_MS` | Headers/body timeout. Node's 300s default is too short for a cold local model |
 
-Budget is derived, not hardcoded:
+Context budget is derived, not hardcoded:
 `(context − output reserve − prompt overhead) × chars per token`.
+
+The **reasoning budget** is a separate setting in your model server, not an API parameter. It caps deliberation; `LLM_OUTPUT_RESERVE` caps deliberation plus the answer together.
 
 ## Roadmap
 
-- **One-command check.** Today the user orchestrates ingest → diff → verdict over HTTP. A single `npm run check -- --repo owner/name --base <sha> --head <sha>` should do all of it and print a PR-ready comment.
+- **One-command check.** Today the user orchestrates ingest → diff → verdict over HTTP. A single
+`npm run check -- --repo owner/name --base <sha> --head <sha>` should do all of it and print a PR-ready comment.
 - **PR comment rendering.** Verdicts are JSON; the reviewer-facing markdown is not built.
 - **Per-identifier decomposition**, justified by two measurements but not implemented.
 - **Call-site retrieval**, so deduplication stops losing the transmission path.
-- **A second stack and a second repository**, to test the universality claim.
+- **A held-out case set and a second repository**, to test the universality claim.

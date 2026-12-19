@@ -32,15 +32,45 @@ export class ClientCorpusService {
    * @throws NotFoundException if the run does not exist.
    */
   private async sourceFor(runId: number): Promise<GitHubRepoSource> {
+    const run = await this.runRow(runId);
+    const [owner, repo] = run.repo.split('/');
+
+    return new GitHubRepoSource(this.gh, owner, repo, run.commitSha);
+  }
+
+  /**
+   * Returns the producer repository recorded on an index run.
+   *
+   * Used to select standing producer behavior, which is authored per repository rather
+   * than per change.
+   *
+   * @param runId - Index run to resolve.
+   * @returns Repository in `owner/name` form.
+   * @throws NotFoundException if the run does not exist.
+   */
+  async runRepo(runId: number): Promise<string> {
+    return (await this.runRow(runId)).repo;
+  }
+
+  /**
+   * Reads one index run row, failing loudly when it does not exist.
+   *
+   * Shared by source construction, file listing and repository lookup so every caller
+   * observes the same snapshot and the same error, rather than each repeating the query
+   * and inventing its own failure mode.
+   *
+   * @param runId - Index run to read.
+   * @returns The run row, carrying the repository and the commit SHA.
+   * @throws NotFoundException if no run has this identifier.
+   */
+  private async runRow(runId: number): Promise<typeof indexRuns.$inferSelect> {
     const [run] = await this.db.select().from(indexRuns).where(eq(indexRuns.id, runId)).limit(1);
 
     if (!run) {
       throw new NotFoundException(`Run ${runId} not found`);
     }
 
-    const [owner, repo] = run.repo.split('/');
-
-    return new GitHubRepoSource(this.gh, owner, repo, run.commitSha);
+    return run;
   }
 
   /**

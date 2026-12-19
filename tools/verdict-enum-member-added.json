@@ -1,0 +1,8 @@
+{
+  "runId": 61,
+  "change": {
+    "schema": "ValueTypeEnum",
+    "affected": ["Decimal"],
+    "facts": "Schema ValueTypeEnum: enum member 'Decimal' added."
+  }
+}
