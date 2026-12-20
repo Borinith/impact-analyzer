@@ -70,4 +70,19 @@ describe('parseVerdict', () => {
     const v = parseVerdict('{"status":"uncertain","claims":[],"missingEvidence":["ok",42,null]}')!;
     expect(v.missingEvidence).toEqual(['ok']);
   });
+
+  it('Parses a fenced payload when prose contains braces', () => {
+    const raw = 'builds `{ id, name }` only.\n\n```json\n{"status":"safe","claims":[]}\n```';
+    expect(parseVerdict(raw)?.status).toBe(VerdictStatus.Safe);
+  });
+
+  it('Skips a prose object that is valid JSON but not a verdict', () => {
+    const raw = 'options: {"a":1}\n{"status":"breaking","claims":[]}';
+    expect(parseVerdict(raw)?.status).toBe(VerdictStatus.Breaking);
+  });
+
+  it('Parses when a claim text contains braces', () => {
+    const raw = '{"status":"safe","claims":[{"text":"spread { ...item } forwards","citations":[{"path":"a.ts","line":1}]}]}';
+    expect(parseVerdict(raw)?.claims[0].text).toContain('{ ...item }');
+  });
 });

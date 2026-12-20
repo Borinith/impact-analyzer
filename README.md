@@ -127,7 +127,7 @@ The validator caught a hallucination class we had not anticipated: correct line 
 
 ### Tests
 
-46 tests in 5 files, all passing without a model or a database:
+49 tests in 5 files, all passing without a model or a database:
 
 | file | tests | covers |
 |---|---|---|
@@ -344,7 +344,7 @@ Facts and standing behavior are rendered as separate labelled sections. Merging 
 ### Verify the installation
 
 ```bash
-npm test          # 46 tests, no model required
+npm test          # 49 tests, no model required
 ```
 
 Then check retrieval before involving the model:
