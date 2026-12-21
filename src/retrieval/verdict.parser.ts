@@ -109,19 +109,19 @@ export function parseVerdict(raw: string): Verdict | null {
 
     const missingEvidence = Array.isArray(o?.missingEvidence)
       ? o.missingEvidence.map((s: any) =>
-      (typeof s === 'string'
-        ? s
-        : (typeof s?.text === 'string'
-          ? s.text
-          : null)))
+        typeof s === 'string'
+          ? s
+          : typeof s?.text === 'string'
+            ? s.text
+            : null)
         .filter((s: string | null): s is string => s !== null)
-      : undefined;
+      : [];
 
     return {
       status: o.status,
       claims,
       missingEvidence
-    };
+    } as Verdict;
   }
 
   return null;

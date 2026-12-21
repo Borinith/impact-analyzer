@@ -5,11 +5,13 @@ import { uncoveredTerms, validateVerdict } from '../src/retrieval/verdict.valida
 describe('validateVerdict', () => {
   const chunk: RetrievedChunk = { path: 'a.ts', symbol: 'm', startLine: 10, endLine: 20, body: '', rank: 1 };
   const baseCtx = { chunks: [chunk], dropped: [] as { path: string }[], graphFiles: new Set(['Server.cs']), terms: ['comment'] };
+  const verdict = (status: VerdictStatus, claims: Claim[], missingEvidence: string[]): Verdict =>
+    ({ status, claims, missingEvidence }) as Verdict;
   const claim = (line: number, path = 'a.ts'): Claim => ({ text: 't', citations: [{ path, line }] });
-  const verdict = (status: VerdictStatus, claims: Claim[]): Verdict => ({ status, claims });
+  const missingEvidence: string[] = [];
 
   it('Keeps a claim citing a retrieved line', () => {
-    const r = validateVerdict(verdict(VerdictStatus.Breaking, [claim(15)]), baseCtx);
+    const r = validateVerdict(verdict(VerdictStatus.Breaking, [claim(15)], missingEvidence), baseCtx);
     expect(r.verdict.status).toBe(VerdictStatus.Breaking);
     expect(r.verdict.claims).toHaveLength(1);
     expect(r.rejected).toHaveLength(0);
@@ -19,7 +21,7 @@ describe('validateVerdict', () => {
   });
 
   it('Rejects a citation outside every chunk', () => {
-    const r = validateVerdict(verdict(VerdictStatus.Breaking, [claim(99)]), baseCtx);
+    const r = validateVerdict(verdict(VerdictStatus.Breaking, [claim(99)], missingEvidence), baseCtx);
     expect(r.verdict.claims).toHaveLength(0);
     expect(r.rejected).toHaveLength(1);
     expect(r.hallucinatedCitations).toEqual([{ path: 'a.ts', line: 99 }]);
@@ -28,14 +30,14 @@ describe('validateVerdict', () => {
   });
 
   it('Rejects a real file with a wrong line', () => {
-    const r = validateVerdict(verdict(VerdictStatus.Breaking, [claim(5)]), baseCtx);
+    const r = validateVerdict(verdict(VerdictStatus.Breaking, [claim(5)], missingEvidence), baseCtx);
     expect(r.rejected).toHaveLength(1);
     expect(r.hallucinatedCitations).toEqual([{ path: 'a.ts', line: 5 }]);
   });
 
   it('Forces uncertain when context was truncated', () => {
     const ctx = { ...baseCtx, dropped: [{ path: 'b.ts' }] };
-    const r = validateVerdict(verdict(VerdictStatus.Safe, [claim(15)]), ctx);
+    const r = validateVerdict(verdict(VerdictStatus.Safe, [claim(15)], missingEvidence), ctx);
     expect(r.verdict.status).toBe(VerdictStatus.Uncertain);
     expect(r.forcedUncertain).toMatch(/truncated/);
     expect(r.verdict.claims).toHaveLength(1); // цитата валидна, но статус принудительно uncertain
@@ -44,14 +46,14 @@ describe('validateVerdict', () => {
   it('Forces uncertain for safe without client evidence', () => {
     const serverChunk: RetrievedChunk = { path: 'Server.cs', symbol: 'S', startLine: 1, endLine: 50, body: '', rank: 1 };
     const ctx = { chunks: [serverChunk], dropped: [] as { path: string }[], graphFiles: new Set(['Server.cs']), terms: ['comment'] };
-    const r = validateVerdict(verdict(VerdictStatus.Safe, [claim(20, 'Server.cs')]), ctx);
+    const r = validateVerdict(verdict(VerdictStatus.Safe, [claim(20, 'Server.cs')], missingEvidence), ctx);
     expect(r.verdict.status).toBe(VerdictStatus.Uncertain);
     expect(r.clientGroundedClaims).toBe(0);
     expect(r.forcedUncertain).toMatch(/client-grounded/);
   });
 
   it('Forces uncertain when all claims are rejected', () => {
-    const r = validateVerdict(verdict(VerdictStatus.Breaking, [claim(99), claim(5)]), baseCtx);
+    const r = validateVerdict(verdict(VerdictStatus.Breaking, [claim(99), claim(5)], missingEvidence), baseCtx);
     expect(r.verdict.status).toBe(VerdictStatus.Uncertain);
     expect(r.verdict.claims).toHaveLength(0);
     expect(r.rejected).toHaveLength(2);
@@ -59,7 +61,7 @@ describe('validateVerdict', () => {
 
   it('Keeps good citations and records bad ones within a claim', () => {
     const c: Claim = { text: 't', citations: [{ path: 'a.ts', line: 15 }, { path: 'a.ts', line: 99 }] };
-    const r = validateVerdict(verdict(VerdictStatus.Breaking, [c]), baseCtx);
+    const r = validateVerdict(verdict(VerdictStatus.Breaking, [c], missingEvidence), baseCtx);
     expect(r.verdict.claims[0].citations).toEqual([{ path: 'a.ts', line: 15 }]);
     expect(r.hallucinatedCitations).toEqual([{ path: 'a.ts', line: 99 }]);
     expect(r.rejected).toHaveLength(0);
@@ -85,32 +87,32 @@ describe('uncoveredTerms', () => {
   const chunks = [filters, model];
   const claim = (text: string, citations: Citation[]): Claim => ({ text, citations });
 
-  it('covers a term present on a cited line, case-insensitively', () => {
+  it('Covers a term present on a cited line, case-insensitively', () => {
     const claims = [claim('filter clause', [{ path: 'filters.ts', line: 12 }])];
     expect(uncoveredTerms(claims, chunks, ['comment'])).toEqual([]);
   });
 
-  it('covers a term mentioned only in claim text (absence claim)', () => {
+  it('Covers a term mentioned only in claim text (absence claim)', () => {
     const claims = [claim('shortName is not adopted', [{ path: 'model.ts', line: 1 }])];
     expect(uncoveredTerms(claims, chunks, ['shortName'])).toEqual([]);
   });
 
-  it('does not credit a term sitting on an uncited line of the same chunk', () => {
+  it('Does not credit a term sitting on an uncited line of the same chunk', () => {
     const claims = [claim('signature', [{ path: 'filters.ts', line: 10 }])];
     expect(uncoveredTerms(claims, chunks, ['comment'])).toEqual(['comment']);
   });
 
-  it('does not credit a citation outside every chunk', () => {
+  it('Does not credit a citation outside every chunk', () => {
     const claims = [claim('x', [{ path: 'filters.ts', line: 99 }])];
     expect(uncoveredTerms(claims, chunks, ['comment'])).toEqual(['comment']);
   });
 
-  it('reports only the terms nobody adjudicates', () => {
+  it('Reports only the terms nobody adjudicates', () => {
     const claims = [claim('filter clause', [{ path: 'filters.ts', line: 12 }])];
     expect(uncoveredTerms(claims, chunks, ['comment', 'shortName'])).toEqual(['shortName']);
   });
 
-  it('reports every term when there are no claims', () => {
+  it('Reports every term when there are no claims', () => {
     expect(uncoveredTerms([], chunks, ['comment', 'count'])).toEqual(['comment', 'count']);
   });
 });
@@ -127,31 +129,34 @@ describe('validateVerdict coverage asymmetry', () => {
     graphFiles: new Set(['Server.cs']), terms: ['comment', 'shortName'],
   };
 
+  const verdict = (status: VerdictStatus, claims: Claim[], missingEvidence: string[]): Verdict =>
+    ({ status, claims, missingEvidence }) as Verdict;
   const claims = [{ text: 'Comment clause rejected', citations: [{ path: 'filters.ts', line: 12 }] }];
+  const missingEvidence: string[] = [];
 
-  it('keeps breaking and records the uncovered term', () => {
-    const r = validateVerdict({ status: VerdictStatus.Breaking, claims }, ctx);
+  it('Keeps breaking and records the uncovered term', () => {
+    const r = validateVerdict(verdict(VerdictStatus.Breaking, claims, missingEvidence), ctx);
     expect(r.verdict.status).toBe(VerdictStatus.Breaking);
     expect(r.uncoveredTerms).toEqual(['shortName']);
     expect(r.verdict.missingEvidence).toContain('Not adjudicated: shortName');
     expect(r.forcedUncertain).toBeNull();
   });
 
-  it('always returns missingEvidence as an array', () => {
-    const r = validateVerdict({ status: VerdictStatus.Breaking, claims }, { ...ctx, terms: ['comment'] });
+  it('Always returns missingEvidence as an array', () => {
+    const r = validateVerdict(verdict(VerdictStatus.Breaking, claims, missingEvidence), { ...ctx, terms: ['comment'] });
     expect(Array.isArray(r.verdict.missingEvidence)).toBe(true);
     expect(r.verdict.missingEvidence).toEqual([]);
   });
 
-  it('forces uncertain for safe with an uncovered term', () => {
-    const r = validateVerdict({ status: VerdictStatus.Safe, claims }, ctx);
+  it('Forces uncertain for safe with an uncovered term', () => {
+    const r = validateVerdict(verdict(VerdictStatus.Safe, claims, missingEvidence), ctx);
     expect(r.verdict.status).toBe(VerdictStatus.Uncertain);
     expect(r.forcedUncertain).toMatch(/unadjudicated/);
   });
 
-  it('keeps safe when every term is adjudicated', () => {
+  it('Keeps safe when every term is adjudicated', () => {
     const full = [...claims, { text: 'shortName not adopted', citations: [{ path: 'filters.ts', line: 10 }] }];
-    const r = validateVerdict({ status: VerdictStatus.Safe, claims: full }, ctx);
+    const r = validateVerdict(verdict(VerdictStatus.Safe, full, missingEvidence), ctx);
     expect(r.verdict.status).toBe(VerdictStatus.Safe);
     expect(r.uncoveredTerms).toEqual([]);
   });
@@ -163,12 +168,12 @@ describe('hitLines', () => {
     endLine: startLine + body.split('\n').length - 1, body, rank: 1,
   });
 
-  it('returns absolute file line numbers', () => {
+  it('Returns absolute file line numbers', () => {
     const c = chunk(229, ['if (this.hasValue(values.comment)) {', "  columnName: 'Comment',", '}'].join('\n'));
     expect(hitLines(c, ['comment'])).toEqual([229, 230]);
   });
 
-  it('does not treat a plural form as a hit for the singular term', () => {
+  it('Does not treat a plural form as a hit for the singular term', () => {
     expect(hitLines(chunk(1, "joinTableName = 'MedicineTypes';"), ['MedicineType'])).toEqual([]);
   });
 });

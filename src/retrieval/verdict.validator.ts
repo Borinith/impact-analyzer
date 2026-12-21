@@ -104,7 +104,7 @@ export function validateVerdict(
     forcedUncertain = `Safe verdict with unadjudicated identifiers: ${uncovered.join(', ')}`;
   }
 
-  const notes = [...(raw.missingEvidence ?? [])];
+  const notes = [...raw.missingEvidence];
 
   if (uncovered.length) {
     notes.push(`Not adjudicated: ${uncovered.join(', ')}`);

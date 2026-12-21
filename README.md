@@ -127,12 +127,13 @@ The validator caught a hallucination class we had not anticipated: correct line 
 
 ### Tests
 
-48 tests in 4 files, all passing without a model or a database:
+58 tests in 5 files, all passing without a model or a database:
 
 | file | tests | covers |
 |---|---|---|
 | `contract-change.spec.ts` | 8 | diff → adjudicable units, requiredness distinctions |
-| `verdict.parser.spec.ts` | 15 | JSON extraction, status and claim normalization |
+| `verdict.renderer.spec.ts` | 8 | PR comment rendering, permalink pinning, metric placement |
+| `verdict.parser.spec.ts` | 17 | JSON extraction, status and claim normalization |
 | `context-builder.spec.ts` | 6 | whole-token matching, absolute line numbers |
 | `verdict.validator.spec.ts` | 19 | citation validation, coverage, error-cost asymmetry |
 
@@ -359,7 +360,7 @@ Facts and standing behavior are rendered as separate labelled sections. Merging 
 ### Verify the installation
 
 ```bash
-npm test          # 48 tests, no model required
+npm test          # 58 tests, no model required
 ```
 
 Then check retrieval before involving the model:

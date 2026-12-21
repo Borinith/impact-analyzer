@@ -85,4 +85,14 @@ describe('parseVerdict', () => {
     const raw = '{"status":"safe","claims":[{"text":"spread { ...item } forwards","citations":[{"path":"a.ts","line":1}]}]}';
     expect(parseVerdict(raw)?.claims[0].text).toContain('{ ...item }');
   });
+
+  it('Always yields an array, even when the model omits the field', () => {
+    const parsed = parseVerdict('{"status":"safe","claims":[]}');
+    expect(parsed?.missingEvidence).toEqual([]);
+  });
+
+  it('Keeps object-shaped entries instead of dropping them', () => {
+    const raw = '{"status":"uncertain","claims":[],"missingEvidence":[{"text":"create path not shown"}]}';
+    expect(parseVerdict(raw)?.missingEvidence).toEqual(['create path not shown']);
+  });
 });

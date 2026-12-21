@@ -17,7 +17,7 @@ export enum VerdictStatus {
 export type Verdict = {
   status: VerdictStatus;
   claims: Claim[];
-  missingEvidence?: string[];
+  missingEvidence: string[];
 };
 
 export type ValidationReport = {
