@@ -127,15 +127,14 @@ The validator caught a hallucination class we had not anticipated: correct line 
 
 ### Tests
 
-49 tests in 5 files, all passing without a model or a database:
+48 tests in 4 files, all passing without a model or a database:
 
 | file | tests | covers |
 |---|---|---|
-| `verdict.validator.spec.ts` | 19 | citation validation, coverage, error-cost asymmetry |
-| `verdict.parser.spec.ts` | 12 | JSON extraction, status and claim normalization |
 | `contract-change.spec.ts` | 8 | diff → adjudicable units, requiredness distinctions |
+| `verdict.parser.spec.ts` | 15 | JSON extraction, status and claim normalization |
 | `context-builder.spec.ts` | 6 | whole-token matching, absolute line numbers |
-| `app.controller.spec.ts` | 1 | Nest scaffold smoke test |
+| `verdict.validator.spec.ts` | 19 | citation validation, coverage, error-cost asymmetry |
 
 The parser and validator were written and tested **before** the model was connected, so that when the model hallucinated there was already something to catch it.
 
@@ -169,7 +168,7 @@ Each was found by a metric or a failing case, not by inspection:
 
 ### Prerequisites
 
-- Node.js 20+
+- Node.js 26
 - Docker
 - A GitHub personal access token with read access to the repositories you analyze
 - Either a local OpenAI-compatible server (Ollama, Atomic Chat, LM Studio) **or** an OpenAI/Anthropic API key
@@ -267,6 +266,8 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports: ["3000:3000"]
+    volumes:
+      - ./producer-semantics.json:/app/producer-semantics.json:ro
     depends_on:
       db:
         condition: service_healthy
@@ -280,7 +281,7 @@ volumes:
 `Dockerfile`:
 
 ```dockerfile
-FROM node:20-bookworm-slim
+FROM node:26-bookworm-slim AS builder
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
@@ -288,8 +289,20 @@ COPY package*.json ./
 COPY tools/ ./tools/
 RUN npm ci
 COPY . .
+RUN npm run grammar-smoke
 RUN npm run build
 RUN npm test
+RUN npm prune --omit=dev && npm cache clean --force
+
+FROM node:26-bookworm-slim
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/package.json ./package.json
+COPY --from=builder /app/drizzle ./drizzle
+COPY --from=builder /app/tools ./tools
+RUN node tools/grammar-smoke.mjs
 CMD ["sh", "-c", "npm run db:migrate && node dist/main.js"]
 ```
 
@@ -298,9 +311,11 @@ CMD ["sh", "-c", "npm run db:migrate && node dist/main.js"]
 For development without Docker, run only the database and start the app locally:
 
 ```bash
-docker compose up -d db
+docker compose up -d --wait db
 npm ci && npm run db:migrate && npm run start:dev
 ```
+
+`db:migrate` runs `tools/migrate.mjs`, the same migrator the container uses, so local and containerized runs apply migrations identically.
 
 Configuration is validated at boot: a missing provider, model or URL fails immediately with a named variable, not at the first request. Transport failures name the endpoint and the remedy instead of reporting `fetch failed`.
 
@@ -344,7 +359,7 @@ Facts and standing behavior are rendered as separate labelled sections. Merging 
 ### Verify the installation
 
 ```bash
-npm test          # 49 tests, no model required
+npm test          # 48 tests, no model required
 ```
 
 Then check retrieval before involving the model:
