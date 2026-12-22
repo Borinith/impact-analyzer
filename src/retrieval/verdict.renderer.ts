@@ -1,4 +1,5 @@
-import { Citation, Verdict, VerdictStatus } from './verdict.schema.js';
+import { ChangeResult, overallStatus } from './verdict.aggregate.js';
+import { Citation, Verdict } from './verdict.schema.js';
 
 /**
  * Where the verdict points: repository and commit for permalinks, plus optional scope.
@@ -38,35 +39,25 @@ function citationLink(c: Citation, ctx: RenderContext): string {
 }
 
 /**
- * Renders a validated verdict as a pull-request comment.
+ * Renders everything below the heading: scope, withheld reason, claims with permalinks,
+ * unadjudicated identifiers, unverified dependencies and collapsed diagnostics.
  *
- * The headline carries only what a reviewer acts on: the status, the claims and their
- * permalinks. Internal quality metrics are collapsed into a diagnostics block, because
- * citation precision is structurally biased low for claims proving absence — such a claim
- * cannot cite a line containing the identifier — and leading with it would discredit
- * correct verdicts.
- *
- * What is NOT known is never hidden: a withheld verdict, unadjudicated identifiers and
- * unverified dependencies are rendered in the open. That surface is the reason the tool
- * can be trusted at all.
+ * Shared by the single-verdict comment and the multi-schema report so both surfaces stay
+ * identical; only the heading differs. Every branch begins with a blank line, so callers
+ * append these lines directly after their own heading.
  *
  * @param report - Validation report; only the fields declared in RenderInput are read.
- * @param ctx - Repository and commit for permalinks, optionally the schema and affected list.
- * @returns Markdown ready to post as a comment; never throws on an empty claim set.
+ * @param ctx - Permalink target and optional scope; omit schema when the heading names it.
+ * @returns Markdown lines without a heading, never empty.
  */
-export function renderVerdict(report: RenderInput, ctx: RenderContext): string {
+function renderBody(report: RenderInput, ctx: RenderContext): string[] {
   const { verdict } = report;
-  const label = verdict.status === VerdictStatus.Breaking
-    ? 'Breaking'
-    : verdict.status === VerdictStatus.Safe
-      ? 'Safe'
-      : 'Uncertain';
+  const lines: string[] = [];
 
-  const lines: string[] = [`### Contract impact: ${label}`];
-
+  const n = ctx.affected?.length ?? 0;
   const scope = [
     ctx.schema,
-    ctx.affected?.length ? `${ctx.affected.length} identifier(s) checked` : null
+    n ? `${n} identifier${n === 1 ? '' : 's'} checked` : null
   ].filter(Boolean).join(' · ');
 
   if (scope) {
@@ -111,6 +102,56 @@ export function renderVerdict(report: RenderInput, ctx: RenderContext): string {
     '',
     '</details>'
   );
+
+  return lines;
+}
+
+/**
+ * Renders one validated verdict as a standalone pull-request comment.
+ *
+ * @param report - Validation report.
+ * @param ctx - Repository and commit for permalinks, optionally schema and affected list.
+ * @returns Markdown with a level-3 heading; never throws on an empty claim set.
+ */
+export function renderVerdict(report: RenderInput, ctx: RenderContext): string {
+  return [
+    `### Contract impact: ${report.verdict.status}`,
+    ...renderBody(report, ctx),
+  ].join('\n');
+}
+
+/**
+ * Renders a whole contract check as one pull-request comment.
+ *
+ * The overall status leads, so a reviewer sees the actionable conclusion first; each
+ * schema follows as its own section with its own citations. Skipped schemas are listed
+ * rather than omitted: a reader must be able to tell "not affected" from "not looked at".
+ *
+ * @param results - Adjudicated schemas in deterministic order.
+ * @param skipped - Schemas deliberately not sent to the model, with reasons.
+ * @param ctx - Repository and commit used for permalinks across all sections.
+ * @returns Markdown for the entire check; states explicitly when nothing was adjudicable.
+ */
+export function renderCheckReport(
+  results: ChangeResult[],
+  skipped: { schema: string; reason: string }[],
+  ctx: RenderContext
+): string {
+  const overall = overallStatus(results.map((r) => r.report.verdict.status));
+  const lines: string[] = [`### Contract check: ${overall}`];
+
+  if (!results.length) {
+    lines.push('', '_No adjudicable contract change._');
+  }
+
+  for (const r of results) {
+    lines.push('', `#### ${r.schema} — ${r.report.verdict.status}`);
+    lines.push(...renderBody(r.report, { ...ctx, schema: undefined, affected: r.affected }));
+  }
+
+  if (skipped.length) {
+    lines.push('', '**Not assessed**', ...skipped.map((s) => `- ${s.schema} — ${s.reason}`));
+  }
 
   return lines.join('\n');
 }

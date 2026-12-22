@@ -103,6 +103,24 @@ export class ClientCorpusService {
     return new Set(rows.map((r) => r.file).filter((f): f is string => f !== null));
   }
 
+  /**
+   * Reports whether a run already has an indexed client corpus.
+   *
+   * A run is pinned to a commit SHA, so its corpus cannot change. Re-indexing an already
+   * indexed run repeats GitHub calls and parsing for an identical result.
+   *
+   * @param runId - Index run to check.
+   * @returns True when at least one chunk exists; existence is checked with LIMIT 1.
+   */
+  async hasCorpus(runId: number): Promise<boolean> {
+    const [row] = await this.db
+      .select({ id: clientChunks.id })
+      .from(clientChunks)
+      .where(eq(clientChunks.runId, runId))
+      .limit(1);
+    return row !== undefined;
+  }
+
   async ingest(runId: number) {
     const source = await this.sourceFor(runId);
     const root = this.config.getOrThrow<string>('CLIENT_ROOT');

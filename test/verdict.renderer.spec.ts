@@ -1,4 +1,4 @@
-import { RenderInput, renderVerdict } from '../src/retrieval/verdict.renderer.js';
+import { renderCheckReport, RenderInput, renderVerdict } from '../src/retrieval/verdict.renderer.js';
 import { Claim, Verdict, VerdictStatus } from '../src/retrieval/verdict.schema.js';
 
 const ctx = {
@@ -27,11 +27,11 @@ describe('renderVerdict', () => {
     ({ status, claims, missingEvidence }) as Verdict;
 
   it('Labels each status distinctly', () => {
-    expect(renderVerdict(report(), ctx)).toContain('Contract impact: Breaking');
+    expect(renderVerdict(report(), ctx)).toContain('Contract impact: breaking');
     expect(renderVerdict(report({ verdict: verdict(VerdictStatus.Safe, [], []) }), ctx))
-      .toContain('Contract impact: Safe');
+      .toContain('Contract impact: safe');
     expect(renderVerdict(report({ verdict: verdict(VerdictStatus.Uncertain, [], []) }), ctx))
-      .toContain('Contract impact: Uncertain');
+      .toContain('Contract impact: uncertain');
   });
 
   it('Pins permalinks to the indexed commit and line', () => {
@@ -70,5 +70,11 @@ describe('renderVerdict', () => {
   it('Renders an empty claim set without claiming evidence', () => {
     const md = renderVerdict(report({ verdict: { status: VerdictStatus.Uncertain, claims: [], missingEvidence: [] } }), ctx);
     expect(md).toContain('No claim was grounded in consumer code');
+  });
+
+  it('Does not repeat the verdict heading inside a report', () => {
+    const md = renderCheckReport([{ schema: 'Medicine', affected: ['comment'], report: report() }], [], ctx);
+    expect(md).toContain('#### Medicine — breaking');
+    expect(md).not.toContain('Contract impact:');
   });
 });
