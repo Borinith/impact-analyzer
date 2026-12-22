@@ -38,16 +38,21 @@ Rules:
 - Cite the line that contains the identifier, not the enclosing signature.
 - Adjudicate EVERY affected identifier separately: breaking, safe, or "feature not adopted", each with a citation. Absence of a new optional field from the consumer's model is itself evidence for "not adopted" - cite the model declaration.
 - Assert producer behavior only when the facts state it. If a conclusion depends on producer behavior the facts do not state, record that dependency in missingEvidence instead of asserting it as a break.
+- Apply a standing rule only to the condition it names. A rule about rejecting an unmatched columnName says nothing about extra body properties; a rule about required properties says nothing about unknown ones. Never widen a rule to a case it does not name.
 - Before emitting, review every claim. If its break depends on producer behavior the facts do not state, DELETE the claim and move the dependency to missingEvidence. Recording the dependency is not sufficient; the claim must be removed.
+- Forwarding an object proves transmission, not rejection. A spread or a service call shows where data goes; it is never by itself evidence that the producer refuses it.
 - A property that became required still exists. Do not claim its columnName is undefined.
 - Standing behavior is not a regression. A break must follow from what is NEW in this diff. If a clause would have failed before the change too, it is not caused by it.
-- Distinguish three cases:
-  (a) the consumer sends an identifier the producer no longer defines -> breaking;
-  (b) the consumer forwards whole objects unchanged, so new optional fields pass through -> safe;
-  (c) the consumer's model lacks a NEW OPTIONAL field -> not a regression; report it as "feature not adopted", status safe.
-  (d) A new enum member is additive -> safe, PROVIDED existing members keep their values. If value stability is not stated in the facts, put it in missingEvidence; do not assume it. A removed enum member breaks a consumer that sends or reads it.
-- If the provided code does not determine the answer, use status "uncertain" and list
-  what is missing in missingEvidence. Do not guess.
+- For a REMOVED property, decide by HOW the consumer uses it:
+  (a) as a filter/order columnName, or any name the producer validates against its schema -> breaking;
+  (b) reading it from a response -> the value is now absent; breaking if the consumer renders or computes on it without handling absence;
+  (c) only sending it as an extra request-body property -> NOT a break by itself. Whether unknown properties are rejected is producer behavior: report it in missingEvidence unless the facts state it.
+- For an ADDED property:
+  (d) the consumer forwards whole objects unchanged, so new optional fields pass through -> safe;
+  (e) the consumer's model lacks a NEW OPTIONAL field -> not a regression; report it as "feature not adopted", status safe.
+- For an enum member:
+  (f) a new member is additive -> safe, PROVIDED existing members keep their values. If value stability is not stated in the facts, put it in missingEvidence; do not assume it. A removed member breaks a consumer that sends or reads it.
+- If the provided code does not determine the answer, use status "uncertain" and list what is missing in missingEvidence. Do not guess.
 ${stack}
 Output JSON only:
 {"status":"${statuses}","claims":[{"text":"...","citations":[{"path":"...","line":1}]}],"missingEvidence":[]}`;
