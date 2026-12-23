@@ -1,9 +1,11 @@
 {
   "owner/name": {
     "statements": [
-      "The producer matches columnName to property names case-insensitively.",
-      "The producer rejects filter and order clauses whose columnName does not match a defined property.",
-      "The producer rejects create and update requests that omit a required property or send null for it.",
+      "The producer exposes its data entity types directly through a generic CRUD controller; there is no separate request or response DTO, so a schema property and the columnName resolution target are the same property.",
+      "The producer resolves filter and order columnName case-insensitively against the entity's properties.",
+      "An unmatched columnName in a filter or order clause raises an exception; the request fails with a server error, it is not ignored.",
+      "Omitting a non-nullable value-type property is accepted: the model binder assigns its default value.",
+      "Every other requiredness case is rejected with 400: null for a non-nullable value type, and omitting or sending null for a non-nullable reference type.",
       "The producer assigns explicit numeric values to enum members; adding a member does not change existing values."
     ]
   }

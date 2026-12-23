@@ -88,7 +88,7 @@ Two identifiers from the consumer corpus, labelled by grep; prose comments exclu
 
 `recall@10` was 0.762 for field B: ten chunks did not cover every consumer line. That is why the context budget is measured in characters rather than a fixed top-k — a fixed k truncates silently, without recording what was lost, and the verdict would rest on invisible evidence.
 
-### Verdicts (local 9B model, reasoning budget 1024)
+### Verdicts (local 9B model, reasoning budget 4096)
 
 | contract change | expected | result |
 |---|---|---|
@@ -110,16 +110,19 @@ Two pairs rest on **identical retrieved evidence** and must yield opposite verdi
 
 The verdict is driven by the direction of the change, not by the identifier or the shape of the evidence. A constant `breaking` scores 62.5%, a constant `safe` 37.5%.
 
-### Reasoning cost depends on evidence completeness
+### Reasoning cost tracks open questions and required checks
 
-Supplying missing rules and producer semantics reduced deliberation rather than increasing it:
+Two kinds of intervention moved deliberation in opposite directions:
 
-| case | before | after | change |
+| intervention | case | reasoning chars | change |
 |---|---|---|---|
-| three properties, reasoning budget 4096 | 17 969 chars | 12 172 | −32% |
-| enum member added, budget 1024 | 4 640 chars | 3 246 | −30% |
+| supplied the missing rejection rule | three properties, budget 4096 | 17 969 → 12 172 | −32% |
+| supplied the missing enum semantics | enum member added, budget 1024 | 4 640 → 3 246 | −30% |
+| expanded the rule set (a)-(h) plus the safe-symmetry rule | enum member added, budget 1024 | 3 246 → 4 025 | +24% |
 
-In the second case the model also finished deliberating on its own for the first time; every earlier run ended with the server's forced wrap-up message. More complete input meant less thinking, not more.
+Closing an open question removes deliberation. Once value stability was stated, the model checked it and stopped: *"value stability IS stated. Good, no missingEvidence needed."* Adding a rule adds a check to perform, and checks cost deliberation.
+
+The third row changed rules and standing statements together, so the +24% cannot be attributed to rules alone. Three data points, one repository — an interpretation, not a law.
 
 ### Guards in action
 
@@ -127,12 +130,13 @@ The validator caught a hallucination class we had not anticipated: correct line 
 
 ### Tests
 
-58 tests in 5 files, all passing without a model or a database:
+64 tests in 6 files, all passing without a model or a database:
 
 | file | tests | covers |
 |---|---|---|
 | `contract-change.spec.ts` | 8 | diff → adjudicable units, requiredness distinctions |
-| `verdict.renderer.spec.ts` | 8 | PR comment rendering, permalink pinning, metric placement |
+| `verdict.aggregate.spec.ts` | 5 | status precedence; an unknown is never reported as safe |
+| `verdict.renderer.spec.ts` | 9 | PR comment rendering, permalink pinning, metric placement |
 | `verdict.parser.spec.ts` | 17 | JSON extraction, status and claim normalization |
 | `context-builder.spec.ts` | 6 | whole-token matching, absolute line numbers |
 | `verdict.validator.spec.ts` | 19 | citation validation, coverage, error-cost asymmetry |
@@ -204,7 +208,7 @@ LLM_CONTEXT_TOKENS=16384
 # Covers reasoning + answer. Observed max output: 2138 tokens.
 LLM_OUTPUT_RESERVE=3072
 # System prompt + stack hints + facts, measured ~330 tokens.
-LLM_PROMPT_OVERHEAD_TOKENS=600
+LLM_PROMPT_OVERHEAD_TOKENS=1500
 # Conservative planning estimate; measured 3.7. Verified against usage after each call.
 LLM_CHARS_PER_TOKEN=2.8
 LLM_TIMEOUT_MS=600000
@@ -360,7 +364,7 @@ Facts and standing behavior are rendered as separate labelled sections. Merging 
 ### Verify the installation
 
 ```bash
-npm test          # 58 tests, no model required
+npm test          # 64 tests, no model required
 ```
 
 Then check retrieval before involving the model:
@@ -388,9 +392,6 @@ The **reasoning budget** is a separate setting in your model server, not an API 
 
 ## Roadmap
 
-- **One-command check.** Today the user orchestrates ingest → diff → verdict over HTTP. A single
-`npm run check -- --repo owner/name --base <sha> --head <sha>` should do all of it and print a PR-ready comment.
-- **PR comment rendering.** Verdicts are JSON; the reviewer-facing markdown is not built.
 - **Per-identifier decomposition**, justified by two measurements but not implemented.
 - **Call-site retrieval**, so deduplication stops losing the transmission path.
 - **A held-out case set and a second repository**, to test the universality claim.

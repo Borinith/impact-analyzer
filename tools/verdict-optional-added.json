@@ -1,0 +1,5 @@
+{
+  "runId": 61,
+  "query": "MedicineType shortName",
+  "facts": "Schema MedicineType: optional property 'shortName' (string) added. No properties removed, no types changed."
+}

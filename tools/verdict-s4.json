@@ -1,5 +1,0 @@
-{
-  "runId": 61,
-  "query": "MedicineType shortName",
-  "facts": "Schema MedicineType: optional property 'shortName' (string) added. No properties removed, no types changed. The producer rejects filter and order clauses whose columnName does not match a defined property."
-}
