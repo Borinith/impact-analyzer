@@ -6,7 +6,8 @@
       "An unmatched columnName in a filter or order clause raises an exception; the request fails with a server error, it is not ignored.",
       "Omitting a non-nullable value-type property is accepted: the model binder assigns its default value.",
       "Every other requiredness case is rejected with 400: null for a non-nullable value type, and omitting or sending null for a non-nullable reference type.",
-      "The producer assigns explicit numeric values to enum members; adding a member does not change existing values."
+      "The producer assigns explicit numeric values to enum members; adding a member does not change existing values.",
+      "In the producer, string properties are reference types; integer, number and boolean properties are value types."
     ]
   }
 }

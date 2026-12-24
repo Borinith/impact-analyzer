@@ -42,6 +42,7 @@ Rules:
 - Apply a standing rule only to the condition it names. A rule about rejecting an unmatched columnName says nothing about extra body properties; a rule about required properties says nothing about unknown ones. Never widen a rule to a case it does not name.
 - Before emitting, review every claim. If its conclusion (breaking OR safe) depends on producer behavior the facts do not state, DELETE the claim and move the dependency to missingEvidence. Recording the dependency is not sufficient; the claim must be removed.
 - Forwarding an object proves transmission, not rejection. A spread or a service call shows where data goes; it is never by itself evidence that the producer refuses it.
+- A generic utility that merely mentions the identifier is not evidence about the changed schema. A cited line must link that code to the schema or to its data path.
 - A property that became required still exists. Do not claim its columnName is undefined.
 - Standing behavior is not a regression. A break must follow from what is NEW in this diff. If a clause would have failed before the change too, it is not caused by it.
 - For a REMOVED property, decide by HOW the consumer uses it:
@@ -55,6 +56,9 @@ Rules:
   (f) a new member is additive -> safe, PROVIDED existing members keep their values. If value stability is not stated in the facts, put it in missingEvidence; do not assume it.
   (g) a removed member the consumer READS from a response -> breaking: the value never arrives.
   (h) a removed member the consumer only SENDS -> not a break by itself. Whether undefined numeric values are rejected is producer behavior: report it in missingEvidence unless the facts state it.
+- For a REQUIREDNESS change on a property that STILL EXISTS:
+  (i) became required: the name still resolves. The break, if any, is in the VALUES the consumer sends. Check whether it sends null or omits the property, and apply the stated requiredness behavior. Do not route this through the REMOVED branch.
+  (j) became optional: a relaxation. Previously valid requests stay valid -> safe, unless the consumer relied on the producer rejecting absence.
 - If the provided code does not determine the answer, use status "uncertain" and list what is missing in missingEvidence. Do not guess.
 ${stack}
 Output JSON only:

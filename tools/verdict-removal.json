@@ -1,0 +1,8 @@
+{
+  "runId": 61,
+  "change": {
+    "schema": "Medicine",
+    "affected": ["comment"],
+    "facts": "Schema Medicine: property 'comment' removed (was nullable string)."
+  }
+}

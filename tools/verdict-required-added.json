@@ -1,5 +1,8 @@
 {
   "runId": 61,
-  "query": "Medicine manufacturer",
-  "facts": "Schema Medicine: required property 'manufacturer' (string, non-nullable) added. No properties removed, no types changed."
+  "change": {
+    "schema": "Medicine",
+    "affected": ["manufacturer"],
+    "facts": "Schema Medicine: required property 'manufacturer' (string, non-nullable) added. No properties removed, no types changed."
+  }
 }

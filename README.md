@@ -56,7 +56,7 @@ Output is a verdict with `file:line` citations, suitable for a pull-request comm
 
 **Three layers stay separate.** Universal rules live in the prompt, per-producer behavior in configuration, per-change facts in the diff. Merging the last two caused a mass false positive.
 
-**Measure, do not assume.** Eleven defects were found by metrics and failing cases rather than by inspection. Several were in our own bookkeeping, not in the model.
+**Measure, do not assume.** Fourteen defects were found by metrics and failing cases rather than by inspection. Several were in our own bookkeeping, not in the model.
 
 ## Architecture and technology choices
 
@@ -70,10 +70,13 @@ Output is a verdict with `file:line` citations, suitable for a pull-request comm
 | Diff → verdict | Pure mapper | `SchemaDiff[]` becomes adjudicable units with generated facts; one bounded model call per schema |
 | LLM | Provider-agnostic adapters | OpenAI-compatible (incl. local servers) and Anthropic; switching is configuration |
 | Tests | Vitest | Deterministic tests, runnable without a model |
+| PR feedback | GitHub webhook + comment service | Signature-verified; the deterministic graph comment posts without waiting for the model |
 
 Retrieval anchors and affected identifiers are kept apart: the schema name widens retrieval so declarations proving absence reach the context, while only changed identifiers must be adjudicated.
 
-The deterministic layers are tested without any model call. The parser and validator were written and tested **before** the model was connected, so that when the model hallucinated, there was already something to catch it.
+The deterministic layers are tested without any model call.
+
+PR feedback is two-phase by design. The webhook publishes a deterministic comment from the schema graph immediately; adjudication takes minutes, and GitHub times a webhook out in seconds. The verdict phase is not wired yet — today only the graph comment is published.
 
 ## Results
 
@@ -101,12 +104,14 @@ Two identifiers from the consumer corpus, labelled by grep; prose comments exclu
 | property became optional | safe | safe |
 | enum member added | safe | safe |
 
-Latency ~1 minute per verdict at ~25 tok/s.
+Latency ~3 minutes per verdict at ~25 tok/s.
+
+Five of the eight still hit the server's forced wrap-up at 4096; three finished naturally. Label agreement is not soundness. `required property added` reached `breaking` only after producer semantics stated which types are reference types — before that it produced a false `safe`. Three cases carry documented reasoning defects; see Limitations.
 
 Two pairs rest on **identical retrieved evidence** and must yield opposite verdicts:
 
-- optional added (safe) vs required added (breaking) — both cite a field absent from the consumer's interface
-- became optional (safe) vs became required (breaking) — both cite `string | null` and the same normalization line; retrieved context is byte-identical at 24 964 characters
+- optional added (safe) vs required added (breaking) — both cite a field absent from the consumer's interface.
+- became optional (safe) vs became required (breaking) — both cite `string | null` and the same normalization line; retrieved context is byte-identical at 24 779 characters.
 
 The verdict is driven by the direction of the change, not by the identifier or the shape of the evidence. A constant `breaking` scores 62.5%, a constant `safe` 37.5%.
 
@@ -158,6 +163,9 @@ Each was found by a metric or a failing case, not by inspection:
 9. `missingEvidence` objects were silently dropped by a string-only filter.
 10. Change facts and standing producer behavior were merged into one block. The model read a long-standing rejection rule as newly introduced and declared six unchanged properties broken. Separating the sections and stating case-insensitive matching removed it.
 11. An unsupported assumption supported a `safe` verdict: the model asserted that existing enum values were retained, which the facts never stated — and which matters, because inserting a member can shift implicit values. A rule for enum members plus an explicit semantics statement turned it into a cited assumption.
+12. A client-side rendering key was treated as a producer-validated name. `matColumnDef` and displayed-column lists never reach the producer, yet a claim asserted it rejects them. Rule (a) now requires a cited line showing transmission.
+13. A generic utility from an unrelated feature area was cited as evidence about the changed schema, and the validator passed it: the lines did contain the identifier.
+14. A type was misclassified to reach a permissive rule: `string` was labelled a value type so that "omitting a non-nullable value-type property is accepted" applied, producing a false `safe`. The same series classified `string` correctly elsewhere. Stating type kinds in producer semantics removed the freedom to choose.
 
 ## Limitations
 
@@ -168,6 +176,10 @@ Each was found by a metric or a failing case, not by inspection:
 - **Reasoning budget is a quality knob.** Under-budgeting produces false `uncertain`. Removing the cap does not help: reasoning scaled linearly with the budget (17.9k → 36.0k characters) and produced no answer at all.
 - **Producer semantics must be authored.** They are not derivable from a diff. Without them the model correctly hedges. A wrong statement changes the expected verdict, so it must be verified against the producer.
 - **The case set was authored by the prompt's author.** Eight cases, no held-out set, one repository, one stack (Angular). This validates the mechanism; it does not measure quality.
+- **On-target is not relevant.** Validation checks that a cited line contains the identifier, not that the file relates to the changed schema. A pluralization pipe from another feature area passed with precision 1.000.
+- **Reasoning depth is not monotonic in quality.** Raising the budget from 2048 to 4096 flipped `required property added` from `breaking` to a false `safe`. Extra budget gave room to rationalize, not to resolve.
+- **An identifier absent from the corpus under-evidences its own case.** For a newly added required property, retrieval falls back to schema-name matches and misses the create path where the break occurs.
+- **A claim may decline to adjudicate and still appear among the reasons.** Observed on the removal case: a claim states a path "cannot be asserted as breaking or safe" yet sits under a `breaking` heading.
 
 ## Installation
 
@@ -205,11 +217,11 @@ LLM_API_KEY=
 
 # Context window you configured in your model server
 LLM_CONTEXT_TOKENS=16384
-# Covers reasoning + answer. Observed max output: 2138 tokens.
-LLM_OUTPUT_RESERVE=3072
-# System prompt + stack hints + facts, measured ~330 tokens.
+# Covers reasoning + answer. Observed max output: 4755 tokens (reasoning 4096 + answer).
+LLM_OUTPUT_RESERVE=4800
+# System prompt + stack hints + facts, measured ~1200 tokens.
 LLM_PROMPT_OVERHEAD_TOKENS=1500
-# Conservative planning estimate; measured 3.7. Verified against usage after each call.
+# Deliberately conservative; measured 3.17. Kept low because context volume dilutes reasoning.
 LLM_CHARS_PER_TOKEN=2.8
 LLM_TIMEOUT_MS=600000
 ```
@@ -228,10 +240,13 @@ LLM_API_KEY=sk-...
 {
   "owner/name": {
     "statements": [
-      "The producer matches columnName to property names case-insensitively.",
-      "The producer rejects filter and order clauses whose columnName does not match a defined property.",
-      "The producer rejects create and update requests that omit a required property or send null for it.",
-      "The producer assigns explicit numeric values to enum members; adding a member does not change existing values."
+      "The producer exposes its data entity types directly through a generic CRUD controller; there is no separate request or response DTO, so a schema property and the columnName resolution target are the same property.",
+      "The producer resolves filter and order columnName case-insensitively against the entity's properties.",
+      "An unmatched columnName in a filter or order clause raises an exception; the request fails with a server error, it is not ignored.",
+      "Omitting a non-nullable value-type property is accepted: the model binder assigns its default value.",
+      "Every other requiredness case is rejected with 400: null for a non-nullable value type, and omitting or sending null for a non-nullable reference type.",
+      "The producer assigns explicit numeric values to enum members; adding a member does not change existing values.",
+      "In the producer, string properties are reference types; integer, number and boolean properties are value types."
     ]
   }
 }
@@ -395,3 +410,4 @@ The **reasoning budget** is a separate setting in your model server, not an API 
 - **Per-identifier decomposition**, justified by two measurements but not implemented.
 - **Call-site retrieval**, so deduplication stops losing the transmission path.
 - **A held-out case set and a second repository**, to test the universality claim.
+- **The verdict phase of the PR comment**: adjudicate in the background and edit the existing comment, so the deterministic section is never blocked on the model.

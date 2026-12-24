@@ -1,6 +1,8 @@
 {
   "runId": 61,
-  "affected": ["comment", "commentText"],
-  "anchors": ["Medicine"],
-  "facts": "Schema Medicine: property 'comment' removed (was nullable string). Optional property 'commentText' (nullable string) added. No types changed."
+  "change": {
+    "schema": "Medicine",
+    "affected": ["comment", "commentText"],
+    "facts": "Schema Medicine: property 'comment' removed (was nullable string). Optional property 'commentText' (nullable string) added. No types changed."
+  }
 }
