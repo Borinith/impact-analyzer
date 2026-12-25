@@ -1,5 +1,5 @@
 import { ChangeResult, overallStatus } from './verdict.aggregate.js';
-import { Citation, Verdict } from './verdict.schema.js';
+import { Citation, Verdict, VerdictStatus } from './verdict.schema.js';
 
 /**
  * Where the verdict points: repository and commit for permalinks, plus optional scope.
@@ -135,9 +135,21 @@ export function renderVerdict(report: RenderInput, ctx: RenderContext): string {
 export function renderCheckReport(
   results: ChangeResult[],
   skipped: { schema: string; reason: string }[],
-  ctx: RenderContext
+  ctx: RenderContext,
+  pending: string[] = []
 ): string {
-  const overall = overallStatus(results.map((r) => r.report.verdict.status));
+  const completed = overallStatus(results.map((r) => r.report.verdict.status));
+
+  /**
+   * A pending schema blocks a safe headline but not a breaking one.
+   *
+   * Safe asserts that nothing breaks, which cannot be claimed about a change not yet examined.
+   * A proven break stays actionable: partial coverage must not suppress evidence we already have.
+   */
+  const overall = pending.length && completed === VerdictStatus.Safe
+    ? VerdictStatus.Uncertain
+    : completed;
+
   const lines: string[] = [`### Contract check: ${overall}`];
 
   if (!results.length) {
@@ -147,6 +159,10 @@ export function renderCheckReport(
   for (const r of results) {
     lines.push('', `#### ${r.schema} — ${r.report.verdict.status}`);
     lines.push(...renderBody(r.report, { ...ctx, schema: undefined, affected: r.affected }));
+  }
+
+  if (pending.length) {
+    lines.push('', `**Pending adjudication:** ${pending.join(', ')}`);
   }
 
   if (skipped.length) {

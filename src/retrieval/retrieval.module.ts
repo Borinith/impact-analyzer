@@ -7,6 +7,6 @@ import { VerdictService } from "./verdict.service.js";
 @Module({
   controllers: [RetrievalController],
   providers: [ClientCorpusService, ProducerSemantics, VerdictService],
-  exports: [ClientCorpusService]
+  exports: [ClientCorpusService, ProducerSemantics, VerdictService]
 })
 export class RetrievalModule { }

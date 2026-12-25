@@ -77,4 +77,15 @@ describe('renderVerdict', () => {
     expect(md).toContain('#### Medicine — breaking');
     expect(md).not.toContain('Contract impact:');
   });
+
+  /*it('Never headlines safe while a schema is pending', () => {
+    const md = renderCheckReport([safeResult('A')], [], ctx, ['B']);
+    expect(md).toContain('### Contract check: uncertain');
+    expect(md).toContain('**Pending adjudication:** B');
+  });
+
+  it('Keeps a proven break while a schema is pending', () => {
+    const md = renderCheckReport([breakingResult('A')], [], ctx, ['B']);
+    expect(md).toContain('### Contract check: breaking');
+  });*/
 });

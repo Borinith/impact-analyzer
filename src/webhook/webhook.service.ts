@@ -1,29 +1,26 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { AnalysisService } from '../graph/analysis.service.js';
-import { ReportService } from '../graph/report.service.js';
-import { IndexingService } from '../indexing/indexing.service.js';
-import { PrCommentService } from './pr-comment.service.js';
+import { Injectable } from '@nestjs/common';
+import { QueueService } from './queue.service.js';
 
 @Injectable()
 export class WebhookService {
-  private readonly log = new Logger(WebhookService.name);
+  constructor(private readonly queue: QueueService) { }
 
-  constructor(
-    private readonly analysis: AnalysisService,
-    private readonly report: ReportService,
-    private readonly indexing: IndexingService,
-    private readonly comments: PrCommentService
-  ) { }
-
-  async handlePullRequest(payload: any) {
+  /**
+   * Accepts a pull request event by queueing it, never by doing the work inline.
+   *
+   * Durability is the reason: indexing and adjudication both outlive a process, and an
+   * in-process promise is lost on restart with no record that work was ever requested.
+   *
+   * @param payload - GitHub pull_request event body.
+   * @returns Resolves once the job is durably queued.
+   */
+  async handlePullRequest(payload: any): Promise<void> {
     const pr = payload.pull_request;
-    const base = await this.indexing.run(pr.base.sha);
-    const head = await this.indexing.run(pr.head.sha);
-    const repo = payload.repository.full_name;
-
-    const result = await this.analysis.analyze(base.runId, head.runId);
-    const published = await this.comments.publish(repo, pr.number, this.report.render(result));
-    
-    this.log.log(`PR #${pr.number}: comment ${published.action}`);
+    await this.queue.enqueueAnalysis({
+      repo: payload.repository.full_name,
+      prNumber: pr.number,
+      baseSha: pr.base.sha,
+      headSha: pr.head.sha
+    });
   }
 }

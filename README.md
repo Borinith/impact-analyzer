@@ -71,6 +71,7 @@ Output is a verdict with `file:line` citations, suitable for a pull-request comm
 | LLM | Provider-agnostic adapters | OpenAI-compatible (incl. local servers) and Anthropic; switching is configuration |
 | Tests | Vitest | Deterministic tests, runnable without a model |
 | PR feedback | GitHub webhook + comment service | Signature-verified; the deterministic graph comment posts without waiting for the model |
+| Job queue | BullMQ + Redis | Indexing and adjudication outlive a process; an in-process promise is lost on restart with no record work was requested. Adjudication concurrency is 1 because a local model serves one request at a time |
 
 Retrieval anchors and affected identifiers are kept apart: the schema name widens retrieval so declarations proving absence reach the context, while only changed identifiers must be adjudicated.
 
@@ -204,7 +205,11 @@ Fill in `POSTGRES_PASSWORD`, `GITHUB_TOKEN` and the LLM block. Everything else h
 ```dotenv
 DATABASE_URL=postgres://postgres:dev@localhost:5432/analyzer
 POSTGRES_PASSWORD=dev
+TARGET_REPO=
 GITHUB_TOKEN=
+WEBHOOK_SECRET=
+OPENAPI_PATH=
+OPENAPI_OWNER_PROJECT=
 
 # Root of the consumer code inside the repository
 CLIENT_ROOT=<your repository>/src/app
@@ -224,6 +229,9 @@ LLM_PROMPT_OVERHEAD_TOKENS=1500
 # Deliberately conservative; measured 3.17. Kept low because context volume dilutes reasoning.
 LLM_CHARS_PER_TOKEN=2.8
 LLM_TIMEOUT_MS=600000
+
+# Configuration for Redis
+REDIS_URL=
 ```
 
 For a hosted provider change three lines:
