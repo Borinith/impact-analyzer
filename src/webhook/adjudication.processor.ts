@@ -62,7 +62,22 @@ export class AdjudicationProcessor extends WorkerHost {
 
       let report: RenderInput;
       try {
-        report = await this.verdicts.verdictFor(headRunId, change);
+        const full = await this.verdicts.verdictFor(headRunId, change);
+        report = full;
+
+        this.log.log(
+          `${change.schema}: ${full.verdict.status}`
+          + ` · grounded=${full.clientGroundedClaims}`
+          + ` · uncovered=[${full.uncoveredTerms.join(',')}]`
+          + ` · repaired=${full.resolvedCitations.length}`
+          + ` · chars=${full.chars}`
+          + (full.hallucinatedCitations.length
+            ? ` · rejected=${full.hallucinatedCitations.map((c) => `${c.path}:${c.line}`).join(' | ')}`
+            : ' · rejected=0')
+          + (full.forcedUncertain ? ` · forced=${full.forcedUncertain}` : '')
+        );
+
+        this.log.debug(`${change.schema} facts: ${change.facts}`);
       } catch (err) {
         const reason = (err as Error).message;
         this.log.error(`${change.schema}: ${reason}`);

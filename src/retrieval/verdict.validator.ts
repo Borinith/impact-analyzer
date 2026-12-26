@@ -2,6 +2,77 @@ import { hitLines, matchesTerm, RetrievedChunk } from "./context-builder.js";
 import { Citation, Claim, ValidationReport, Verdict, VerdictStatus } from "./verdict.schema.js";
 
 /**
+ * A directory path repaired before validation, recorded so the repair is never silent.
+ */
+export type ResolvedCitation = {
+  from: string;
+  to: string;
+  line: number;
+};
+
+const basename = (p: string) => p.slice(p.lastIndexOf('/') + 1);
+
+/**
+ * Repairs a citation whose directory path the model mistranscribed.
+ *
+ * Repository-relative paths are long and redundant: in one measured context five of nine
+ * chunks shared a directory, and the model pulled a sixth toward that prefix, inserting a
+ * segment that does not exist. The file and the line were real and present in the evidence,
+ * so rejecting the claim discarded a correct verdict rather than an invented location.
+ *
+ * Resolution is deliberately narrow: it fires only when the exact path is absent from the
+ * evidence, the file name matches exactly one retrieved path, and the cited line falls inside
+ * a chunk at that path. Ambiguity and out-of-range lines stay rejected, so the guarantee that
+ * a claim may cite only code it was given is preserved and only directory spelling is forgiven.
+ *
+ * A path that exists but whose line is out of range is never repaired: that is a wrong line,
+ * not a wrong path, and moving it would relocate the citation to unrelated code.
+ *
+ * Uniqueness is counted over distinct paths, not chunks: one file legitimately contributes
+ * several chunks, and treating those as competing candidates would block every repair.
+ *
+ * @param citation - Model-produced citation, before range validation.
+ * @param chunks - Retrieved chunks forming the evidence the model was given.
+ * @returns The citation to validate, and a record of the repair when one was applied.
+ */
+export function resolveCitationPath(
+  citation: Citation,
+  chunks: RetrievedChunk[]
+): { citation: Citation; resolution: ResolvedCitation | null } {
+  if (chunks.some((c) => c.path === citation.path)) {
+    return {
+      citation,
+      resolution: null
+    };
+  }
+
+  const name = basename(citation.path);
+  const candidates = [...new Set(chunks.filter((c) => basename(c.path) === name).map((c) => c.path))];
+
+  if (candidates.length !== 1) {
+    return {
+      citation,
+      resolution: null
+    };
+  }
+
+  const to = candidates[0];
+  const inRange = chunks.some((c) => c.path === to && citation.line >= c.startLine && citation.line <= c.endLine);
+
+  if (!inRange) {
+    return {
+      citation,
+      resolution: null
+    };
+  }
+
+  return {
+    citation: { ...citation, path: to },
+    resolution: { from: citation.path, to, line: citation.line },
+  };
+}
+
+/**
  * Measures whether a citation points at a line that actually contains a queried
  * identifier, as opposed to merely falling inside a retrieved chunk.
  *
@@ -58,15 +129,21 @@ export function uncoveredTerms(claims: Claim[], chunks: RetrievedChunk[], terms:
  * citations is rejected; a truncated context forbids `safe` and `safe` requires
  * at least one claim grounded in client code outside the graph.
  *
+ * Before the range check a mistranscribed directory is repaired, but only when the file name
+ * matches exactly one retrieved path and the cited line falls inside a chunk there. The repair
+ * is recorded, never silent: the guarantee that a claim cites only code it was given still
+ * holds, and the reader can see that a path was corrected rather than invented.
+ *
  * @param raw - Parsed model output.
  * @param ctx - Retrieved chunks, dropped chunks, and files known to the graph.
- * @returns Corrected verdict plus counters for hallucinations and rejections.
+ * @returns Corrected verdict plus counters for hallucinations, rejections and path repairs.
  */
 export function validateVerdict(
   raw: Verdict,
   ctx: { chunks: RetrievedChunk[]; dropped: { path: string }[]; graphFiles: Set<string>, terms: string[] }
 ): ValidationReport {
   const hallucinatedCitations: Citation[] = [];
+  const resolvedCitations: ResolvedCitation[] = [];
   const rejected: { claim: Claim; reason: string }[] = [];
   const claims: Claim[] = [];
 
@@ -74,8 +151,21 @@ export function validateVerdict(
     ctx.chunks.some((k) => k.path === c.path && c.line >= k.startLine && c.line <= k.endLine);
 
   for (const claim of raw.claims ?? []) {
-    const good = (claim.citations ?? []).filter(inContext);
-    hallucinatedCitations.push(...(claim.citations ?? []).filter((c) => !inContext(c)));
+    const good: Citation[] = [];
+
+    for (const original of claim.citations ?? []) {
+      const { citation, resolution } = resolveCitationPath(original, ctx.chunks);
+
+      if (inContext(citation)) {
+        good.push(citation);
+
+        if (resolution) {
+          resolvedCitations.push(resolution);
+        }
+      } else {
+        hallucinatedCitations.push(original);
+      }
+    }
 
     if (!good.length) {
       rejected.push({ claim, reason: 'No citation inside retrieved context' });
@@ -128,6 +218,7 @@ export function validateVerdict(
     },
     rejected,
     hallucinatedCitations,
+    resolvedCitations,
     offTargetCitations,
     citationPrecision,
     clientGroundedClaims,

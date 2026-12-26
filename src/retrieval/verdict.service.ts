@@ -122,6 +122,7 @@ export class VerdictService {
         },
         rejected: [],
         hallucinatedCitations: [],
+        resolvedCitations: [],
         offTargetCitations: [],
         citationPrecision: null,
         clientGroundedClaims: 0,

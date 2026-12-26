@@ -1,3 +1,4 @@
+import { ChangeResult } from '../src/retrieval/verdict.aggregate.js';
 import { renderCheckReport, RenderInput, renderVerdict } from '../src/retrieval/verdict.renderer.js';
 import { Claim, Verdict, VerdictStatus } from '../src/retrieval/verdict.schema.js';
 
@@ -21,6 +22,29 @@ const report = (over: Partial<RenderInput> = {}): RenderInput => ({
   citationPrecision: 1,
   ...over
 });
+
+/**
+ * Builds a change result whose verdict carries the given status.
+ *
+ * Reuses the shared report fixture and replaces only the status: Partial<RenderInput> is
+ * shallow, so overriding verdict wholesale would drop the grounded claim that the safe path
+ * requires, and the test would exercise the grounding guard instead of the headline logic.
+ *
+ * @param schema - Schema name shown in the section heading.
+ * @param status - Verdict status the aggregate should see.
+ * @returns A change result with one grounded claim and clean metrics.
+ */
+const change = (schema: string, status: VerdictStatus): ChangeResult => {
+  const base = report();
+  return {
+    schema,
+    affected: ['x'],
+    report: {
+      ...base,
+      verdict: { ...base.verdict, status }
+    }
+  };
+};
 
 describe('renderVerdict', () => {
   const verdict = (status: VerdictStatus, claims: Claim[], missingEvidence: string[]): Verdict =>
@@ -78,14 +102,20 @@ describe('renderVerdict', () => {
     expect(md).not.toContain('Contract impact:');
   });
 
-  /*it('Never headlines safe while a schema is pending', () => {
-    const md = renderCheckReport([safeResult('A')], [], ctx, ['B']);
+  it('Never headlines safe while a schema is pending', () => {
+    const md = renderCheckReport([change('A', VerdictStatus.Safe)], [], ctx, ['B']);
     expect(md).toContain('### Contract check: uncertain');
+    expect(md).toContain('#### A — safe');
     expect(md).toContain('**Pending adjudication:** B');
   });
 
   it('Keeps a proven break while a schema is pending', () => {
-    const md = renderCheckReport([breakingResult('A')], [], ctx, ['B']);
+    const md = renderCheckReport([change('A', VerdictStatus.Breaking)], [], ctx, ['B']);
     expect(md).toContain('### Contract check: breaking');
-  });*/
+  });
+
+  it('Headlines safe when nothing is pending', () => {
+    const md = renderCheckReport([change('A', VerdictStatus.Safe)], [], ctx);
+    expect(md).toContain('### Contract check: safe');
+  });
 });

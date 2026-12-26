@@ -1,6 +1,6 @@
 import { hitLines, RetrievedChunk } from '../src/retrieval/context-builder.js';
 import { Citation, Claim, Verdict, VerdictStatus } from '../src/retrieval/verdict.schema.js';
-import { uncoveredTerms, validateVerdict } from '../src/retrieval/verdict.validator.js';
+import { resolveCitationPath, uncoveredTerms, validateVerdict } from '../src/retrieval/verdict.validator.js';
 
 describe('validateVerdict', () => {
   const chunk: RetrievedChunk = { path: 'a.ts', symbol: 'm', startLine: 10, endLine: 20, body: '', rank: 1 };
@@ -175,5 +175,77 @@ describe('hitLines', () => {
 
   it('Does not treat a plural form as a hit for the singular term', () => {
     expect(hitLines(chunk(1, "joinTableName = 'MedicineTypes';"), ['MedicineType'])).toEqual([]);
+  });
+});
+
+describe('validatePath', () => {
+  const chunk = (path: string, startLine: number, endLine: number): RetrievedChunk => ({
+    path, symbol: 'X', startLine, endLine, rank: 1,
+    body: Array.from({ length: endLine - startLine + 1 }, (_, i) => `line ${startLine + i}`).join('\n')
+  });
+
+  /**
+   * Builds a minimal verdict carrying one claim with one citation.
+   *
+   * Lets a test vary only the citation location, so a failure points at path handling rather
+   * than at fixture shape. The claim text names the queried term, keeping coverage complete so
+   * the coverage guard cannot interfere with what the test is measuring.
+   *
+   * @param path - Path the model cited, possibly mistranscribed.
+   * @param line - Line number the model cited.
+   * @returns A verdict with one claim, one citation and no missing evidence.
+   */
+  const verdictWithCitation = (path: string, line: number): Verdict => ({
+    status: VerdictStatus.Safe,
+    claims: [{ text: 'the consumer never reads x', citations: [{ path, line }] }],
+    missingEvidence: []
+  });
+
+  const cite = (path: string, line: number): Citation => ({ path, line });
+
+  it('Leaves an exact path untouched', () => {
+    const r = resolveCitationPath(cite('a/b.ts', 2), [chunk('a/b.ts', 1, 4)]);
+    expect(r.resolution).toBeNull();
+    expect(r.citation.path).toBe('a/b.ts');
+  });
+
+  it('Does not repair a wrong line in a real file', () => {
+    const r = resolveCitationPath(cite('a/b.ts', 99), [chunk('a/b.ts', 1, 4), chunk('a/c/b.ts', 90, 100)]);
+    expect(r.resolution).toBeNull();
+  });
+
+  it('Repairs an inserted directory segment', () => {
+    const r = resolveCitationPath(
+      cite('a/wrong/b.ts', 1), [chunk('a/b.ts', 1, 4), chunk('a/other.ts', 1, 9)]);
+    expect(r.citation.path).toBe('a/b.ts');
+    expect(r.resolution).toEqual({ from: 'a/wrong/b.ts', to: 'a/b.ts', line: 1 });
+  });
+
+  it('Refuses an ambiguous file name', () => {
+    const r = resolveCitationPath(cite('a/wrong/b.ts', 1), [chunk('a/b.ts', 1, 4), chunk('a/c/b.ts', 1, 4)]);
+    expect(r.resolution).toBeNull();
+  });
+
+  it('Refuses a line outside the resolved chunk', () => {
+    const r = resolveCitationPath(cite('a/wrong/b.ts', 50), [chunk('a/b.ts', 1, 4)]);
+    expect(r.resolution).toBeNull();
+  });
+
+  it('Counts several chunks of one file as a single candidate', () => {
+    const r = resolveCitationPath(
+      cite('a/wrong/b.ts', 7), [chunk('a/b.ts', 1, 4), chunk('a/b.ts', 6, 9)]);
+    expect(r.citation.path).toBe('a/b.ts');
+  });
+
+  it('Keeps a claim alive on a repaired path', () => {
+    const r = validateVerdict(verdictWithCitation('a/wrong/b.ts', 1), {
+      chunks: [chunk('a/b.ts', 1, 4)], dropped: [], graphFiles: new Set(), terms: ['x']
+    });
+
+    expect(r.rejected).toHaveLength(0);
+    expect(r.hallucinatedCitations).toHaveLength(0);
+    expect(r.resolvedCitations).toHaveLength(1);
+    expect(r.verdict.claims[0].citations[0].path).toBe('a/b.ts');
+    expect(r.verdict.status).toBe(VerdictStatus.Safe);
   });
 });

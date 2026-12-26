@@ -1,3 +1,5 @@
+import { ResolvedCitation } from "./verdict.validator.js";
+
 export type Citation = {
   path: string;
   line: number;
@@ -24,6 +26,7 @@ export type ValidationReport = {
   verdict: Verdict;
   rejected: { claim: Claim; reason: string; }[];
   hallucinatedCitations: Citation[];
+  resolvedCitations: ResolvedCitation[];
   offTargetCitations: Citation[];
   citationPrecision: number | null;
   clientGroundedClaims: number;
