@@ -29,10 +29,10 @@ Manual detection means grepping every consumer repository for every changed iden
 
 ## What it does
 
-1. **Static analysis** builds a schema graph from the producer at two commits and diffs it: properties added, removed, retyped; requiredness tightened or relaxed; enum members added or removed; endpoints and their payload types.
+1. **Static analysis** builds a schema graph from the producer's committed OpenAPI document at two commits and diffs it: properties added, removed, retyped; requiredness tightened or relaxed; enum members added or removed; endpoints and their payload types. C# parsing enriches enum members.
 2. **Retrieval** indexes consumer repositories — TypeScript *and* HTML templates — into semantic chunks (method, class, template element) and finds the chunks referencing affected identifiers.
 3. **Judgement**: an LLM receives the diff plus the retrieved code and decides, per identifier, whether the consumer breaks.
-4. **Validation**: every citation is checked against the retrieved evidence. Claims with invented locations are rejected. A verdict that cannot be grounded is downgraded to `uncertain`.
+4. **Validation**: every citation is checked against the retrieved evidence. Paths are shown to the model relative to the consumer root and restored on citation; a mistranscribed directory is repaired only when the file name is unique in the evidence, and the repair is recorded. Claims with invented locations are rejected. A verdict that cannot be grounded is downgraded to `uncertain`.
 
 Output is a verdict with `file:line` citations, suitable for a pull-request comment.
 
@@ -56,7 +56,7 @@ Output is a verdict with `file:line` citations, suitable for a pull-request comm
 
 **Three layers stay separate.** Universal rules live in the prompt, per-producer behavior in configuration, per-change facts in the diff. Merging the last two caused a mass false positive.
 
-**Measure, do not assume.** Fourteen defects were found by metrics and failing cases rather than by inspection. Several were in our own bookkeeping, not in the model.
+**Measure, do not assume.** Eighteen defects were found by metrics and failing cases rather than by inspection.
 
 ## Architecture and technology choices
 
@@ -77,7 +77,9 @@ Retrieval anchors and affected identifiers are kept apart: the schema name widen
 
 The deterministic layers are tested without any model call.
 
-PR feedback is two-phase by design. The webhook publishes a deterministic comment from the schema graph immediately; adjudication takes minutes, and GitHub times a webhook out in seconds. The verdict phase is not wired yet — today only the graph comment is published.
+PR feedback is two-phase. The webhook verifies the signature, queues the work and returns `202`; indexing two snapshots and adjudicating each schema take minutes, while GitHub times a webhook out in seconds. The deterministic graph comment is published first, then republished after every verdict, so the reviewer sees impact within the indexing time and results accumulate.
+
+Two queues with different concurrency: analysis at 3 (GitHub and Postgres, I/O-bound), adjudication at 1 (a local model serves one request at a time). One comment per pull request, upserted by marker. Completed verdicts are stored as job progress, so a restart resumes instead of repeating finished model calls — verified by killing the container mid-adjudication and observing the second schema computed while the first was not.
 
 ## Results
 
@@ -109,10 +111,12 @@ Latency ~3 minutes per verdict at ~25 tok/s.
 
 Five of the eight still hit the server's forced wrap-up at 4096; three finished naturally. Label agreement is not soundness. `required property added` reached `breaking` only after producer semantics stated which types are reference types — before that it produced a false `safe`. Three cases carry documented reasoning defects; see Limitations.
 
+The eight cases were re-measured after paths became root-relative in the prompt; no verdict flipped.
+
 Two pairs rest on **identical retrieved evidence** and must yield opposite verdicts:
 
 - optional added (safe) vs required added (breaking) — both cite a field absent from the consumer's interface.
-- became optional (safe) vs became required (breaking) — both cite `string | null` and the same normalization line; retrieved context is byte-identical at 24 779 characters.
+- became optional (safe) vs became required (breaking) — both cite `string | null` and the same normalization line; retrieved context is byte-identical at 24 152 characters.
 
 The verdict is driven by the direction of the change, not by the identifier or the shape of the evidence. A constant `breaking` scores 62.5%, a constant `safe` 37.5%.
 
@@ -132,55 +136,73 @@ The third row changed rules and standing statements together, so the +24% cannot
 
 ### Guards in action
 
-The validator caught a hallucination class we had not anticipated: correct line numbers attached to the wrong file — a line belonging to the list component was attributed to a small models file, where that line number does not exist. Both citations were rejected; the claims survived on their second valid citation, so the verdict stayed correct. Earlier it caught a duplicated directory segment in a path.
+Four hallucination classes have been observed, all caught without trusting the model:
+
+| citation | why rejected | outcome |
+|---|---|---|
+| line 231 of the list component attributed to a small models file | line outside every retrieved chunk | claim survived on its second citation |
+| `…/medicine/medicine-type/medicine-type.model.ts` | inserted directory segment | **repaired** — the file name is unique in the evidence |
+| `…/medicine/medicine.model.ts` for a `MedicineType` change | real file, absent from the evidence | rejected |
+| `{"path": "Schema Medicine", "line": 0}` | the prompt's own section label cited as a file | rejected |
+
+The third case is why resolution stays narrow. A name collision between `Medicine` and `MedicineType` led the model to cite a file it was never given; forgiving that would manufacture grounding. The second is a spelling error over code the model did receive, and forgiving it preserved a correct `safe` that had previously become a false `uncertain`.
 
 ### Tests
 
-64 tests in 6 files, all passing without a model or a database:
+78 tests in 6 files, all passing without a model or a database:
 
 | file | tests | covers |
 |---|---|---|
 | `contract-change.spec.ts` | 8 | diff → adjudicable units, requiredness distinctions |
 | `verdict.aggregate.spec.ts` | 5 | status precedence; an unknown is never reported as safe |
-| `verdict.renderer.spec.ts` | 9 | PR comment rendering, permalink pinning, metric placement |
+| `verdict.renderer.spec.ts` | 12 | PR comment rendering, permalink pinning, metric placement |
 | `verdict.parser.spec.ts` | 17 | JSON extraction, status and claim normalization |
 | `context-builder.spec.ts` | 6 | whole-token matching, absolute line numbers |
-| `verdict.validator.spec.ts` | 19 | citation validation, coverage, error-cost asymmetry |
+| `verdict.validator.spec.ts` | 30 | citation validation, coverage, error-cost asymmetry |
 
 The parser and validator were written and tested **before** the model was connected, so that when the model hallucinated there was already something to catch it.
 
 ## Defects found by measurement
 
-Each was found by a metric or a failing case, not by inspection:
+Each was found by a metric or a failing case, not by inspection. Eleven of the eighteen were in our own code; seven were model behavior the guards caught.
 
-1. Dot-qualified access (`item.comment`) was invisible to the search index.
-2. HTML comments were indexed as code, producing false positives.
-3. HTML templates were not indexed at all — 8 consumer lines unreachable.
-4. Redundant parent chunks overflowed the budget and forced false `uncertain`.
-5. Without line numbers the model counted lines itself and produced off-by-one citations. Numbering raised citation precision from 0.000 to 1.000.
-6. Substring term matching diverged from the index's whole-lexeme matching, keeping a parent chunk alive on a plural form and forcing false `uncertain`.
-7. Greedy JSON extraction broke on braces in prose and discarded a correct `safe`.
-8. Retrieval anchors were fed into the coverage check, demanding claims about the schema itself.
-9. `missingEvidence` objects were silently dropped by a string-only filter.
-10. Change facts and standing producer behavior were merged into one block. The model read a long-standing rejection rule as newly introduced and declared six unchanged properties broken. Separating the sections and stating case-insensitive matching removed it.
-11. An unsupported assumption supported a `safe` verdict: the model asserted that existing enum values were retained, which the facts never stated — and which matters, because inserting a member can shift implicit values. A rule for enum members plus an explicit semantics statement turned it into a cited assumption.
-12. A client-side rendering key was treated as a producer-validated name. `matColumnDef` and displayed-column lists never reach the producer, yet a claim asserted it rejects them. Rule (a) now requires a cited line showing transmission.
-13. A generic utility from an unrelated feature area was cited as evidence about the changed schema, and the validator passed it: the lines did contain the identifier.
-14. A type was misclassified to reach a permissive rule: `string` was labelled a value type so that "omitting a non-nullable value-type property is accepted" applied, producing a false `safe`. The same series classified `string` correctly elsewhere. Stating type kinds in producer semantics removed the freedom to choose.
+**Retrieval and indexing**
+
+- Dot-qualified access (`item.comment`) was invisible to the search index.
+- HTML comments were indexed as code, producing false positives.
+- HTML templates were not indexed at all — 8 consumer lines unreachable.
+- Redundant parent chunks overflowed the budget and forced false `uncertain`.
+- Substring term matching diverged from the index's whole-lexeme matching, keeping a parent chunk alive on a plural form and forcing false `uncertain`.
+- Retrieval anchors were fed into the coverage check, demanding claims about the schema itself.
+
+**Presentation and bookkeeping**
+
+- Without line numbers the model counted lines itself and produced off-by-one citations. Numbering raised citation precision from 0.000 to 1.000.
+- Greedy JSON extraction broke on braces in prose and discarded a correct `safe`.
+- `missingEvidence` objects were silently dropped by a string-only filter.
+- Change facts and standing producer behavior were merged into one block. The model read a long-standing rejection rule as newly introduced and declared six unchanged properties broken. Separating the sections and stating case-insensitive matching removed it.
+- Progressive publication headlined `safe` while a schema was still pending — a confident verdict about a change not yet examined. A pending schema now blocks `safe` but not `breaking`.
+
+**Model behavior caught by guards**
+
+- An unsupported assumption supported a `safe` verdict: the model asserted that existing enum values were retained, which the facts never stated — and which matters, because inserting a member can shift implicit values. A rule for enum members plus an explicit semantics statement turned it into a cited assumption.
+- A client-side rendering key was treated as a producer-validated name. `matColumnDef` and displayed-column lists never reach the producer, yet a claim asserted it rejects them. Rule (a) now requires a cited line showing transmission.
+- A generic utility from an unrelated feature area was cited as evidence about the changed schema, and the validator passed it: the lines did contain the identifier.
+- A type was misclassified to reach a permissive rule: `string` was labelled a value type so that "omitting a non-nullable value-type property is accepted" applied, producing a false `safe`. The same series classified `string` correctly elsewhere. Stating type kinds in producer semantics removed the freedom to choose.
+- A mistranscribed directory made a correct `safe` unreachable: the claim's only citation was rejected, so nothing survived validation. Resolution by unique file name restored it, and the repair is recorded rather than silent.
+- Under a name collision the model cited a different real file that was absent from the evidence. Root-relative paths plus recorded resolution turned the case `safe`; the wrong-file citation itself stays rejected.
+- The model cited the prompt's own section label as a location: `{"path": "Schema Medicine", "line": 0}`. Rejected; the claim survived on its valid citations.
 
 ## Limitations
 
 - **Citation precision is undefined for absence claims.** A claim proving an identifier is unused cannot cite a line containing it. Observed 0.000 on the enum case with five legitimate citations: the member appears nowhere in the corpus, so an on-target citation is impossible by construction. Across cases the value ranged 0.000-1.000; the low ones were correct behavior, not errors.
-- **Claim prose may name locations absent from its citations.** Observed once: after the validator rejected wrong-file citations, the text still referred to those lines. The verdict was correct but the strongest evidence was described rather than cited.
+- **Precision measures token presence, nothing more.** It does not check that the file relates to the changed schema — a pluralization pipe from another feature area passed at 1.000. Nor that the claim obeys the prompt's rules: on the rename case five claims scored 1.000 while three asserted breaks the rules forbid — an empty rendered cell, and an extra request-body property whose rejection is not stated. The verdict stayed correct through the filter claim.
+- **The output does not always carry what the reasoning established.** Three instances: prose named "lines 124-125, 139-140" while citing only 124 and 139; on `required property added` the reasoning separated existing items (which carry the new field forward and are safe) from newly created ones (which omit it and break), then emitted a single claim about *update* requests with empty `missingEvidence`; on the removal case a claim stating a path "cannot be asserted as breaking or safe" sat under a `breaking` heading. Verdicts were correct; the qualifications were not transmitted.
 - **Parent deduplication removes call sites.** The model detects this and reports it in `missingEvidence`. A known loss, not a silent one.
-- **Context volume dilutes reasoning depth.** At equal reasoning budget, 17.6k characters yielded 3 claims while 24.8k yielded 1. Per-schema decomposition is implemented; per-identifier is not.
-- **Reasoning budget is a quality knob.** Under-budgeting produces false `uncertain`. Removing the cap does not help: reasoning scaled linearly with the budget (17.9k → 36.0k characters) and produced no answer at all.
-- **Producer semantics must be authored.** They are not derivable from a diff. Without them the model correctly hedges. A wrong statement changes the expected verdict, so it must be verified against the producer.
-- **The case set was authored by the prompt's author.** Eight cases, no held-out set, one repository, one stack (Angular). This validates the mechanism; it does not measure quality.
-- **On-target is not relevant.** Validation checks that a cited line contains the identifier, not that the file relates to the changed schema. A pluralization pipe from another feature area passed with precision 1.000.
-- **Reasoning depth is not monotonic in quality.** Raising the budget from 2048 to 4096 flipped `required property added` from `breaking` to a false `safe`. Extra budget gave room to rationalize, not to resolve.
 - **An identifier absent from the corpus under-evidences its own case.** For a newly added required property, retrieval falls back to schema-name matches and misses the create path where the break occurs.
-- **A claim may decline to adjudicate and still appear among the reasons.** Observed on the removal case: a claim states a path "cannot be asserted as breaking or safe" yet sits under a `breaking` heading.
+- **Verdicts move non-monotonically with reasoning effort.** More budget flipped `required property added` from `breaking` to a false `safe`; larger context cut claim count from 3 to 1; four extra prompt tokens at identical evidence cut deliberation 27% and flipped `safe` to `uncertain`. Under-budgeting forces false `uncertain`, and removing the cap produced no answer at all — reasoning scaled linearly with the budget (17.9k → 36.0k characters). Shortening paths cut context ~600 characters and *lengthened* deliberation on two cases. Budget is a knob to tune per model, not a quality guarantee. Per-schema decomposition is implemented; per-identifier is not.
+- **Producer semantics must be authored.** They are not derivable from a diff. Without them the model correctly hedges. A wrong statement changes the expected verdict, so it must be verified against the producer.
+- **The case set was authored by the prompt's author.** Eight cases, no held-out set, one repository, one stack (Angular). Producer and consumer live in the same repository, so cross-repository retrieval is supported by configuration but unmeasured. This validates the mechanism; it does not measure quality.
 
 ## Installation
 
@@ -190,6 +212,7 @@ Each was found by a metric or a failing case, not by inspection:
 - Docker
 - A GitHub personal access token with read access to the repositories you analyze
 - Either a local OpenAI-compatible server (Ollama, Atomic Chat, LM Studio) **or** an OpenAI/Anthropic API key
+- A producer that commits its OpenAPI document to the repository (path set by `OPENAPI_PATH`); a schema generated only at runtime is not analyzable
 
 ### 1. Configure
 
@@ -198,13 +221,19 @@ cp .env.example .env
 cp producer-semantics.example.json producer-semantics.json
 ```
 
-Fill in `POSTGRES_PASSWORD`, `GITHUB_TOKEN` and the LLM block. Everything else has working defaults.
+Fill in `POSTGRES_PASSWORD`, `GITHUB_TOKEN`, `WEBHOOK_SECRET`, `REDIS_URL`, `TARGET_REPO`, `OPENAPI_PATH`, `OPENAPI_OWNER_PROJECT` and the LLM block. `CLIENT_ROOT` must point at the consumer code inside the repository.
 
 `.env.example`:
 
 ```dotenv
+# Configuration for database
 DATABASE_URL=postgres://postgres:dev@localhost:5432/analyzer
 POSTGRES_PASSWORD=dev
+
+# Configuration for Redis
+REDIS_URL=
+
+# Fill in locally, do not commit
 TARGET_REPO=
 GITHUB_TOKEN=
 WEBHOOK_SECRET=
@@ -229,9 +258,6 @@ LLM_PROMPT_OVERHEAD_TOKENS=1500
 # Deliberately conservative; measured 3.17. Kept low because context volume dilutes reasoning.
 LLM_CHARS_PER_TOKEN=2.8
 LLM_TIMEOUT_MS=600000
-
-# Configuration for Redis
-REDIS_URL=
 ```
 
 For a hosted provider change three lines:
@@ -285,12 +311,24 @@ services:
       interval: 3s
       retries: 20
 
+  redis:
+    image: redis:8-alpine
+    ports: ["127.0.0.1:6379:6379"]
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+
   app:
     build: .
     env_file: .env
     environment:
       DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@db:5432/analyzer
       LLM_BASE_URL: http://host.docker.internal:1337/v1
+      REDIS_URL: redis://redis:6379
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports: ["3000:3000"]
@@ -299,12 +337,17 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
 
 volumes:
   pgdata19:
+  redisdata:
 ```
 
 `DATABASE_URL` and `LLM_BASE_URL` are overridden because inside the compose network `localhost` means the container itself: the database is `db`, and a model server running on the host is `host.docker.internal`.
+
+`appendonly yes` and the volume are required together: without AOF a Redis restart empties the queue, which is exactly the loss the queue exists to prevent.
 
 `Dockerfile`:
 
@@ -339,7 +382,7 @@ CMD ["sh", "-c", "npm run db:migrate && node dist/main.js"]
 For development without Docker, run only the database and start the app locally:
 
 ```bash
-docker compose up -d --wait db
+docker compose up -d --wait db redis
 npm ci && npm run db:migrate && npm run start:dev
 ```
 
@@ -384,10 +427,25 @@ curl -X POST http://localhost:3000/retrieval/verdict \
 
 Facts and standing behavior are rendered as separate labelled sections. Merging them let the model read a long-standing rule as newly introduced.
 
+### 5. Receive pull requests
+
+In the producer repository add a webhook:
+
+| field | value |
+|---|---|
+| Payload URL | `https://<reachable-host>/webhook/github` |
+| Content type | `application/json` — form encoding changes the raw body and breaks the signature |
+| Secret | the same value as `WEBHOOK_SECRET` |
+| Events | `Pull requests` |
+
+GitHub must reach the application; a local instance needs a tunnel. The controller returns `202` for every delivery, including actions it ignores, so a green delivery does not mean work was queued — check the log for `queued analysis`.
+
+To replay a delivery without GitHub, save its payload and sign it locally: `node tools/replay-webhook.mjs`.
+
 ### Verify the installation
 
 ```bash
-npm test          # 64 tests, no model required
+npm test          # 78 tests, no model required
 ```
 
 Then check retrieval before involving the model:
@@ -402,6 +460,9 @@ Non-empty `chunks` and `dropped: []` mean the corpus and budget are healthy.
 
 | Variable | Meaning |
 |---|---|
+| `REDIS_URL` | Queue broker; in compose overridden to `redis://redis:6379` |
+| `WEBHOOK_SECRET` | HMAC secret for the GitHub webhook; must match the repository's webhook settings |
+| `CLIENT_ROOT` | Consumer root inside the repository. Also stripped from paths shown to the model and restored on citation |
 | `LLM_CONTEXT_TOKENS` | Window configured in your model server. Must match, or the server truncates silently |
 | `LLM_OUTPUT_RESERVE` | Tokens reserved for reasoning + answer; also sent as `max_tokens` |
 | `LLM_PROMPT_OVERHEAD_TOKENS` | Reserve for system prompt, stack hints and facts |
@@ -418,4 +479,5 @@ The **reasoning budget** is a separate setting in your model server, not an API 
 - **Per-identifier decomposition**, justified by two measurements but not implemented.
 - **Call-site retrieval**, so deduplication stops losing the transmission path.
 - **A held-out case set and a second repository**, to test the universality claim.
-- **The verdict phase of the PR comment**: adjudicate in the background and edit the existing comment, so the deterministic section is never blocked on the model.
+- **Citing chunks by index instead of path**, removing transcription entirely. Not obviously better: a wrong index is silently valid and points at a real but unintended file, whereas a wrong path is detectable.
+- **Classifying transport failures as retryable.** A per-change catch currently turns a model outage into a permanent `uncertain`, so the queue's `attempts: 3` never fires for verdict failures.

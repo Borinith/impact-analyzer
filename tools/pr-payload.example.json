@@ -1,0 +1,9 @@
+{
+  "action": "opened",
+  "repository": { "full_name": "owner/name" },
+  "pull_request": {
+    "number": 1,
+    "base": { "sha": "0000000" },
+    "head": { "sha": "1111111" }
+  }
+}
