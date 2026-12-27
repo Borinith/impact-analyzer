@@ -1,4 +1,4 @@
-import { hitLines, RetrievedChunk } from '../src/retrieval/context-builder.js';
+import { hitLines, RetrievedChunk, stripRoot } from '../src/retrieval/context-builder.js';
 import { Citation, Claim, Verdict, VerdictStatus } from '../src/retrieval/verdict.schema.js';
 import { resolveCitationPath, uncoveredTerms, validateVerdict } from '../src/retrieval/verdict.validator.js';
 
@@ -247,5 +247,24 @@ describe('validatePath', () => {
     expect(r.resolvedCitations).toHaveLength(1);
     expect(r.verdict.claims[0].citations[0].path).toBe('a/b.ts');
     expect(r.verdict.status).toBe(VerdictStatus.Safe);
+  });
+
+  it('Strips the consumer root for display', () => {
+    expect(stripRoot('repo/src/app/tabs/a.ts', 'repo/src/app')).toBe('tabs/a.ts');
+  });
+
+  it('Leaves paths outside the root intact', () => {
+    expect(stripRoot('other/src/a.ts', 'repo/src/app')).toBe('other/src/a.ts');
+  });
+
+  it('Expands a shortened citation without recording a repair', () => {
+    const r = resolveCitationPath(cite('tabs/a.ts', 2), [chunk('repo/src/app/tabs/a.ts', 1, 4)], 'repo/src/app');
+    expect(r.citation.path).toBe('repo/src/app/tabs/a.ts');
+    expect(r.resolution).toBeNull();
+  });
+
+  it('Still records a repair when the model deviates from the shortened path', () => {
+    const r = resolveCitationPath(cite('tabs/wrong/a.ts', 2), [chunk('repo/src/app/tabs/a.ts', 1, 4)], 'repo/src/app');
+    expect(r.resolution).not.toBeNull();
   });
 });

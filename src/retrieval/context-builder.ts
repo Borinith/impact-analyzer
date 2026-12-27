@@ -10,22 +10,42 @@ export type RetrievedChunk = {
 };
 
 /**
+ * Removes the consumer root prefix from a path for display to the model.
+ *
+ * Every chunk header otherwise repeats an identical prefix, so the distinguishing part of a
+ * path is a small fraction of a long string the model must reproduce verbatim. Transcription
+ * of long redundant identifiers is a known weak point, and one observed failure inserted a
+ * directory segment that does not exist while naming the right file.
+ *
+ * Paths outside the root are returned unchanged: graph files and other repositories must not
+ * be mangled into something that no longer resolves.
+ *
+ * @param path - Repository-relative path as stored.
+ * @param root - Consumer root, e.g. `repo/src/app`; when absent nothing is stripped.
+ * @returns The path as the model should see and cite it.
+ */
+export function stripRoot(path: string, root?: string): string {
+  if (!root) {
+    return path;
+  }
+  const prefix = root.endsWith('/') ? root : `${root}/`;
+  return path.startsWith(prefix) ? path.slice(prefix.length) : path;
+}
+
+/**
  * Renders a chunk into the exact textual form sent to the model.
  *
- * Every line carries its absolute file line number. Without them the model
- * counts lines from the chunk header, which spends reasoning budget on
- * arithmetic and produces off-by-one citations; observed tails showed exactly
- * that behavior.
- *
- * Numbering happens only at render time. Stored bodies and {@link hitLines}
- * remain unnumbered, so citation validation is unaffected.
+ * Every line carries its absolute file line number. Without them the model counts lines from
+ * the chunk header, which spends reasoning budget on arithmetic and produces off-by-one
+ * citations. Numbering happens only at render time; stored bodies stay unnumbered.
  *
  * @param c - Chunk to serialize; body should already be dedented if budgeting.
+ * @param root - Consumer root stripped from the displayed path; citations are expanded back.
  * @returns Header line plus numbered body, exactly as it appears in the prompt.
  */
-export function renderChunk(c: RetrievedChunk): string {
+export function renderChunk(c: RetrievedChunk, root?: string): string {
   const numbered = c.body.split('\n').map((l, i) => `${c.startLine + i}: ${l}`).join('\n');
-  return `--- ${c.path} (lines ${c.startLine}-${c.endLine}, ${c.symbol})\n${numbered}`;
+  return `--- ${stripRoot(c.path, root)} (lines ${c.startLine}-${c.endLine}, ${c.symbol})\n${numbered}`;
 }
 
 /**
@@ -153,16 +173,17 @@ export function dropRedundantParents(chunks: RetrievedChunk[], terms: string[]):
  *
  * @param chunks - Chunks in rank order, already deduplicated.
  * @param maxChars - Budget in characters, typically from {@link budgetChars}.
+ * @param root - Consumer root stripped from the displayed path; citations are expanded back.
  * @returns Kept chunks with dedented bodies, rendered character total, and dropped chunks.
  */
-export function assembleContext(chunks: RetrievedChunk[], maxChars: number) {
+export function assembleContext(chunks: RetrievedChunk[], maxChars: number, root?: string) {
   const kept: RetrievedChunk[] = [];
   const dropped: RetrievedChunk[] = [];
   let chars = 0;
 
   for (const c of chunks) {
     const candidate = { ...c, body: dedent(c.body) };
-    const cost = renderChunk(candidate).length + (kept.length ? 2 : 0);
+    const cost = renderChunk(candidate, root).length + (kept.length ? 2 : 0);
 
     if (chars + cost > maxChars) {
       dropped.push(c);

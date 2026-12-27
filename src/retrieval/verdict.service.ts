@@ -75,7 +75,8 @@ export class VerdictService {
     const files = await this.corpus.listFiles(runId);
     const query = [...affectedTerms, effective.schema].join(' ');
     const ctx = await this.corpus.buildContext(runId, query);
-    const { system, user } = buildPrompt(effective, ctx.chunks, detectStackHints(files));
+    const root = this.config.getOrThrow<string>('CLIENT_ROOT');
+    const { system, user } = buildPrompt(effective, ctx.chunks, detectStackHints(files), root);
 
     const completion = await this.llm.complete(system, user);
     const parsed = parseVerdict(completion.text);
@@ -137,7 +138,8 @@ export class VerdictService {
       chunks: ctx.chunks,
       dropped: ctx.dropped,
       graphFiles,
-      terms: affectedTerms
+      terms: affectedTerms,
+      root
     });
 
     return { ...report, ...diagnostics };

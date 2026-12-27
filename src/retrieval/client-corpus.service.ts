@@ -212,9 +212,10 @@ export class ClientCorpusService {
       charsPerToken: Number(this.config.getOrThrow('LLM_CHARS_PER_TOKEN'))
     });
 
+    const root = this.config.getOrThrow<string>('CLIENT_ROOT');
     const terms = parseTerms(q);
     const rows = (await this.search(runId, q, 100)) as unknown as RetrievedChunk[];
-    const { chunks, chars, dropped } = assembleContext(dropRedundantParents(rows, terms), budget);
+    const { chunks, chars, dropped } = assembleContext(dropRedundantParents(rows, terms), budget, root);
 
     return {
       budget,

@@ -13,37 +13,42 @@ export type ResolvedCitation = {
 const basename = (p: string) => p.slice(p.lastIndexOf('/') + 1);
 
 /**
- * Repairs a citation whose directory path the model mistranscribed.
+ * Restores a citation path the model wrote in the shortened form it was shown.
  *
- * Repository-relative paths are long and redundant: in one measured context five of nine
- * chunks shared a directory, and the model pulled a sixth toward that prefix, inserting a
- * segment that does not exist. The file and the line were real and present in the evidence,
- * so rejecting the claim discarded a correct verdict rather than an invented location.
- *
- * Resolution is deliberately narrow: it fires only when the exact path is absent from the
- * evidence, the file name matches exactly one retrieved path, and the cited line falls inside
- * a chunk at that path. Ambiguity and out-of-range lines stay rejected, so the guarantee that
- * a claim may cite only code it was given is preserved and only directory spelling is forgiven.
+ * Two cases are deliberately distinguished. Expanding the stripped root is the exact inverse
+ * of what was displayed, so it is expected and unrecorded. Falling back to a file-name match
+ * means the model deviated from the given path, so it is recorded as a repair. Collapsing the
+ * two would fill the repair counter on every citation and destroy its signal.
  *
  * A path that exists but whose line is out of range is never repaired: that is a wrong line,
  * not a wrong path, and moving it would relocate the citation to unrelated code.
  *
- * Uniqueness is counted over distinct paths, not chunks: one file legitimately contributes
- * several chunks, and treating those as competing candidates would block every repair.
- *
  * @param citation - Model-produced citation, before range validation.
  * @param chunks - Retrieved chunks forming the evidence the model was given.
- * @returns The citation to validate, and a record of the repair when one was applied.
+ * @param root - Consumer root stripped at render time; absent disables expansion.
+ * @returns The citation to validate, and a repair record only when the model deviated.
  */
 export function resolveCitationPath(
   citation: Citation,
-  chunks: RetrievedChunk[]
+  chunks: RetrievedChunk[],
+  root?: string
 ): { citation: Citation; resolution: ResolvedCitation | null } {
   if (chunks.some((c) => c.path === citation.path)) {
     return {
       citation,
       resolution: null
     };
+  }
+
+  if (root && !citation.path.startsWith(root)) {
+    const expanded = `${root.replace(/\/$/, '')}/${citation.path}`;
+
+    if (chunks.some((c) => c.path === expanded)) {
+      return {
+        citation: { ...citation, path: expanded },
+        resolution: null
+      };
+    }
   }
 
   const name = basename(citation.path);
@@ -135,12 +140,12 @@ export function uncoveredTerms(claims: Claim[], chunks: RetrievedChunk[], terms:
  * holds, and the reader can see that a path was corrected rather than invented.
  *
  * @param raw - Parsed model output.
- * @param ctx - Retrieved chunks, dropped chunks, and files known to the graph.
+ * @param ctx - Retrieved chunks, dropped chunks, files, terms and root known to the graph.
  * @returns Corrected verdict plus counters for hallucinations, rejections and path repairs.
  */
 export function validateVerdict(
   raw: Verdict,
-  ctx: { chunks: RetrievedChunk[]; dropped: { path: string }[]; graphFiles: Set<string>, terms: string[] }
+  ctx: { chunks: RetrievedChunk[]; dropped: { path: string }[]; graphFiles: Set<string>, terms: string[], root?: string }
 ): ValidationReport {
   const hallucinatedCitations: Citation[] = [];
   const resolvedCitations: ResolvedCitation[] = [];
@@ -154,7 +159,7 @@ export function validateVerdict(
     const good: Citation[] = [];
 
     for (const original of claim.citations ?? []) {
-      const { citation, resolution } = resolveCitationPath(original, ctx.chunks);
+      const { citation, resolution } = resolveCitationPath(original, ctx.chunks, ctx.root);
 
       if (inContext(citation)) {
         good.push(citation);

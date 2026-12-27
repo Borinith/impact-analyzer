@@ -16,12 +16,14 @@ import { VerdictStatus } from "./verdict.schema.js";
  * @param change - Schema name, affected identifiers, new-change facts and standing behavior.
  * @param chunks - Retrieved consumer code, already deduplicated, dedented and budgeted.
  * @param hints - Optional stack semantics detected from the repository.
+ * @param root - Consumer root stripped from the displayed path; citations are expanded back.
  * @returns System instruction and user evidence message.
  */
 export function buildPrompt(
   change: ContractChange,
   chunks: RetrievedChunk[],
-  hints?: StackHints
+  hints?: StackHints,
+  root?: string
 ): { system: string; user: string } {
   const statuses = Object.values(VerdictStatus).join('|');
   const stack = hints
@@ -64,7 +66,7 @@ ${stack}
 Output JSON only:
 {"status":"${statuses}","claims":[{"text":"...","citations":[{"path":"...","line":1}]}],"missingEvidence":[]}`;
 
-  const code = chunks.map(renderChunk).join('\n\n');
+  const code = chunks.map((c) => renderChunk(c, root)).join('\n\n');
 
   const standing = change.standing.length
     ? change.standing.map((s) => `- ${s}`).join('\n')
