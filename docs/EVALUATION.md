@@ -30,7 +30,7 @@ Local 9B model, reasoning budget 4096.
 | property became optional | safe | safe |
 | enum member added | safe | safe |
 
-Latency ~2 minutes per verdict at ~25 tok/s.
+Latency ~3 minutes per verdict at ~25 tok/s.
 
 Five of the eight still hit the server's forced wrap-up at 4096; three finished naturally. Label agreement is not soundness: `required property added` reached `breaking` only after producer semantics stated which types are reference types — before that it produced a false `safe`. Three cases carry documented reasoning defects; see [Limitations](#limitations).
 

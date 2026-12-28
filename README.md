@@ -108,7 +108,7 @@ flowchart TD
 | Storage & search | PostgreSQL + Drizzle | Full-text search with `ts_rank` in the same database; typed migrations; no separate search service to operate |
 | TS chunking | tree-sitter | Retrieval units are semantic (method, class), not arbitrary line windows |
 | HTML chunking | parse5 | Angular templates are real consumers; a regex would miss nested bindings |
-| Retrieval | Postgres FTS, not embeddings | Deterministic, explainable, no vector infrastructure. Measured precision 1.000 — embeddings would add cost without a demonstrated need |
+| Retrieval | RAG over Postgres FTS, not embeddings | Deterministic, explainable, no vector infrastructure. Measured precision 1.000 — embeddings would add cost without a demonstrated need |
 | Diff → verdict | Pure mapper | `SchemaDiff[]` becomes adjudicable units with generated facts; one bounded model call per schema |
 | LLM | Provider-agnostic adapters | OpenAI-compatible (incl. local servers) and Anthropic; switching is configuration |
 | Tests | Vitest | Deterministic tests, runnable without a model |
